@@ -9,7 +9,9 @@ namespace PxApi.Exceptions
     /// <param name="file">The affected PX file.</param>
     /// <param name="timestamp">The expected synchronization timestamp.</param>
     /// <param name="blobPath">The missing blob location, including its container, when known.</param>
-    public class BinaryBlobSynchronizationException(PxFileRef file, DateTime timestamp, string? blobPath = null) : Exception
+    /// <param name="innerException">The storage failure that caused the synchronization error, when known.</param>
+    public class BinaryBlobSynchronizationException(PxFileRef file, DateTime timestamp, string? blobPath = null, Exception? innerException = null)
+        : Exception(null, innerException)
     {
         /// <summary>
         /// Gets the Px file reference associated with the synchronization error.
