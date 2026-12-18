@@ -14,6 +14,17 @@ namespace PxApi.Exceptions
         : Exception(null, innerException)
     {
         /// <summary>
+        /// Initializes a new instance without an inner exception.
+        /// </summary>
+        /// <param name="file">The affected PX file.</param>
+        /// <param name="timestamp">The expected synchronization timestamp.</param>
+        /// <param name="blobPath">The missing blob location, including its container, when known.</param>
+        public BinaryBlobSynchronizationException(PxFileRef file, DateTime timestamp, string? blobPath)
+            : this(file, timestamp, blobPath, null)
+        {
+        }
+
+        /// <summary>
         /// Gets the Px file reference associated with the synchronization error.
         /// </summary>
         public PxFileRef File { get; } = file;
