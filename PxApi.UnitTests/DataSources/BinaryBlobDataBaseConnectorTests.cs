@@ -1,3 +1,4 @@
+using Azure;
 using Microsoft.Extensions.Logging;
 using Moq;
 using Px.Utils.BinaryData.ValueConverters;
@@ -446,6 +447,70 @@ namespace PxApi.UnitTests.DataSources
             Assert.That(result, Has.Length.EqualTo(expectedSize));
         }
 
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        [TestCase(true, true)]
+        public void ReadDataAsync_BlobNotFoundAfterExistenceCheck_ThrowsSynchronizationException(bool windowed, bool duringStreamRead)
+        {
+            MatrixMetadata metadata = BuildLargeContentMetadata(1, [200]);
+            ContentDimension contentDim = metadata.GetContentDimension();
+            DateTime lastUpdated = contentDim.Values.Map(value => value.LastUpdated).Max();
+            PxFileRef fileRef = PxFileRef.ValidateAndCreate("table1", _dbRef);
+            string blobName = BinaryBlobDataBaseConnector.BuildDataBlobName(
+                _dbRef.Id, fileRef.Id, contentDim.Values[0].Code, lastUpdated.ToString("yyyyMMddHHmm"));
+            MatrixMap targetMap = new([
+                new DimensionMap(contentDim.Code, [contentDim.Values[0].Code]),
+                new DimensionMap(metadata.Dimensions[1].Code,
+                    [metadata.Dimensions[1].Values[windowed ? 199 : 0].Code])
+            ]);
+            RequestFailedException failure = new(404, "The specified blob does not exist.", "BlobNotFound", null);
+            TestableBinaryBlobConnector connector = new(_dbRef, _loggerMock.Object, [])
+            {
+                ReadFailure = failure,
+                FailDuringStreamRead = duringStreamRead
+            };
+            connector.AddBlobContent(blobName, BuildPxbBlob(200, BinaryValueCodecType.DoubleCodec));
+
+            BinaryBlobSynchronizationException? observed = Assert.ThrowsAsync<BinaryBlobSynchronizationException>(
+                async () => await connector.ReadDataAsync(fileRef, targetMap, metadata));
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(observed!.InnerException, Is.SameAs(failure));
+                Assert.That(observed.File, Is.EqualTo(fileRef));
+                Assert.That(observed.Timestamp, Is.EqualTo(lastUpdated));
+                Assert.That(observed.BlobPath, Is.EqualTo($"test-container/{blobName}"));
+                Assert.That(windowed ? connector.LastDownloadedBlobOffset : connector.LastOpenedBlobPosition,
+                    Is.EqualTo(0));
+            }
+            VerifyNoFailureLogged();
+        }
+
+        [TestCase(404, "ContainerNotFound")]
+        [TestCase(403, "BlobNotFound")]
+        [TestCase(500, "BlobNotFound")]
+        public void ReadDataAsync_OtherStorageFailures_PropagateUnchanged(int status, string errorCode)
+        {
+            MatrixMetadata metadata = BuildLargeContentMetadata(1, [10]);
+            ContentDimension contentDim = metadata.GetContentDimension();
+            PxFileRef fileRef = PxFileRef.ValidateAndCreate("table1", _dbRef);
+            string blobName = BinaryBlobDataBaseConnector.BuildDataBlobName(
+                _dbRef.Id, fileRef.Id, contentDim.Values[0].Code,
+                contentDim.Values.Map(value => value.LastUpdated).Max().ToString("yyyyMMddHHmm"));
+            MatrixMap targetMap = new([.. metadata.Dimensions.Select(
+                dimension => new DimensionMap(dimension.Code, [.. dimension.Values.Select(value => value.Code)]))]);
+            RequestFailedException failure = new(status, "Storage failure", errorCode, null);
+            TestableBinaryBlobConnector connector = new(_dbRef, _loggerMock.Object, []) { ReadFailure = failure };
+            connector.AddBlobContent(blobName, BuildPxbBlob(10, BinaryValueCodecType.DoubleCodec));
+
+            RequestFailedException? observed = Assert.ThrowsAsync<RequestFailedException>(
+                async () => await connector.ReadDataAsync(fileRef, targetMap, metadata));
+
+            Assert.That(observed, Is.SameAs(failure));
+            VerifyNoFailureLogged();
+        }
+
         [Test]
         public async Task ReadDataAsync_StreamingFromStart_ReturnsCorrectValuesInOrder()
         {
@@ -887,6 +952,8 @@ namespace PxApi.UnitTests.DataSources
             internal string? LastListedPrefix { get; private set; }
             internal CancellationToken LastListedToken { get; private set; }
             internal Exception? ListingFailure { get; init; }
+            internal Exception? ReadFailure { get; init; }
+            internal bool FailDuringStreamRead { get; init; }
 
             internal TestableBinaryBlobConnector(DataBaseRef db, ILogger<BinaryBlobDataBaseConnector> logger, List<string> blobNames)
                 : base(db, "test-container", null!, logger)
@@ -926,7 +993,7 @@ namespace PxApi.UnitTests.DataSources
             {
                 LastOpenedBlobName = blobName;
                 LastOpenedBlobPosition = 0;
-                return Task.FromResult<Stream>(new MemoryStream(_blobContents[blobName]));
+                return CreateReadStream(_blobContents[blobName]);
             }
 
             internal override Task<Stream> OpenBlobReadStreamAsync(string blobName, long position, CancellationToken ct = default)
@@ -944,8 +1011,24 @@ namespace PxApi.UnitTests.DataSources
             {
                 LastDownloadedBlobOffset = offset;
                 byte[] slice = _blobContents[blobName].AsSpan((int)offset, (int)length).ToArray();
-                return Task.FromResult<Stream>(new MemoryStream(slice));
+                return CreateReadStream(slice);
             }
+
+            private Task<Stream> CreateReadStream(byte[] content)
+            {
+                if (ReadFailure is not null)
+                {
+                    if (!FailDuringStreamRead) return Task.FromException<Stream>(ReadFailure);
+                    return Task.FromResult<Stream>(new FailingReadStream(content, ReadFailure));
+                }
+                return Task.FromResult<Stream>(new MemoryStream(content));
+            }
+        }
+
+        private sealed class FailingReadStream(byte[] content, Exception failure) : MemoryStream(content)
+        {
+            public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+                => ValueTask.FromException<int>(failure);
         }
     }
 }

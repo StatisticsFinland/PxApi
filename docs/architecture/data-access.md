@@ -79,9 +79,15 @@ Supports two read modes controlled by `BlobReadModeConfig`:
 
 The read mode is selected by `BlobReadModeSelector` based on request density (ratio of requested cells to total cells) and configured thresholds.
 
-Throws `BinaryBlobSynchronizationException` when metadata references a binary blob that hasn't been synchronized yet.
+Throws `BinaryBlobSynchronizationException` when metadata references a missing
+binary blob, including when it is deleted after the existence check or during
+streaming/range reads. `DataController` returns HTTP 503 with the existing
+"Please retry shortly" message for these failures, rather than HTTP 500.
+Only storage HTTP 404 failures with error code `BlobNotFound` are translated;
+other storage failures and cancellation continue to propagate unchanged.
 Its optional `BlobPath` identifies the missing container/blob location for the
-handling caller's diagnostic. Existing two-argument construction remains valid.
+handling caller's diagnostic, and its inner exception preserves the original
+storage failure. Existing construction without an inner exception remains valid.
 
 ### BlobDataBaseConnector (Base)
 

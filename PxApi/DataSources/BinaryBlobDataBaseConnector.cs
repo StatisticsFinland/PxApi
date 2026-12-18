@@ -123,10 +123,10 @@ namespace PxApi.DataSources
                     .Select(async cValCode =>
                     {
                         await throttler.WaitAsync(ct);
+                        string blobName = BuildDataBlobName(file.DataBase.Id, file.Id, cValCode, timestamp);
                         try
                         {
                             ct.ThrowIfCancellationRequested();
-                            string blobName = BuildDataBlobName(file.DataBase.Id, file.Id, cValCode, timestamp);
 
                             using (Logger.BeginScope(
                                 new Dictionary<string, object>
@@ -191,6 +191,10 @@ namespace PxApi.DataSources
                                     Logger.LogDebug("Window read calls: {count}", windowReaderCallsForDebug);
                                 }
                             }
+                        }
+                        catch (RequestFailedException ex) when (ex.Status == 404 && ex.ErrorCode == "BlobNotFound")
+                        {
+                            throw new BinaryBlobSynchronizationException(file, lastUpdated, $"{ContainerName}/{blobName}", ex);
                         }
                         finally
                         {
