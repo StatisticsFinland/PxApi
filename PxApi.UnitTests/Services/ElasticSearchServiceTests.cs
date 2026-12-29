@@ -77,6 +77,7 @@ namespace PxApi.UnitTests.Services
             [
                 new Hit<ElasticsearchDocument>
                 {
+                    Index = "test-index",
                     Id = " ",
                     Source = new ElasticsearchDocument
                     {
@@ -101,6 +102,7 @@ namespace PxApi.UnitTests.Services
             [
                 new Hit<ElasticsearchDocument>
                 {
+                    Index = "test-index",
                     Id = "table1",
                     Score = 1.5,
                     Source = new ElasticsearchDocument

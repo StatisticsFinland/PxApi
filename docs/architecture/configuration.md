@@ -92,8 +92,26 @@ Authentication is entirely optional. If no key is configured for a controller, t
 
 **File**: `PxApi/Configuration/SearchConfig.cs`
 
-- `CloudId` — Elasticsearch cloud ID from config
-- API key from `SEARCH_API_KEY` environment variable
+- Set exactly one of `CloudId` or `EndpointUrl`, plus `IndexPrefix` and the
+  `SEARCH_API_KEY` environment variable. The language is appended to the prefix.
+- Configure semantic indices by language and database to enable `scope=semantic`:
+
+```json
+{
+  "Search": {
+    "SemanticIndices": { "en": { "ExampleDb": "example-en" } },
+    "Similarity": 0.30
+  }
+}
+```
+
+- `K`, `NumCandidates`, `MaximumPageableResults`, and `TrackTotalHits` default to
+  200, 400, 200, and 200. Require `1 <= MaximumPageableResults <= K <= NumCandidates <= 10000`
+  and a positive `TrackTotalHits`. `Similarity` is optional, defaults to disabled,
+  and must be between -1 and 1.
+- Semantic indices must be compatible and database IDs are case-sensitive. Global
+  semantic searches require the same index for every configured database;
+  unsupported requests return `503` without lexical fallback.
 
 ## OpenAPI
 

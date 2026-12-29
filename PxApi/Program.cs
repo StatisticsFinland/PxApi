@@ -279,10 +279,13 @@ namespace PxApi
             if (AppSettings.Active.Features.SearchController)
             {
                 SearchConfig searchConfig = AppSettings.Active.Search;
+                searchConfig.Validate();
 
-                if (string.IsNullOrWhiteSpace(searchConfig.CloudId) || string.IsNullOrWhiteSpace(searchConfig.IndexPrefix))
+                bool hasCloudId = !string.IsNullOrWhiteSpace(searchConfig.CloudId);
+                bool hasEndpointUrl = !string.IsNullOrWhiteSpace(searchConfig.EndpointUrl);
+                if (hasCloudId == hasEndpointUrl || string.IsNullOrWhiteSpace(searchConfig.IndexPrefix))
                 {
-                    throw new InvalidOperationException("CloudId and IndexPrefix must be configured when the SearchController feature is enabled.");
+                    throw new InvalidOperationException("Exactly one of CloudId or EndpointUrl, and IndexPrefix, must be configured when the SearchController feature is enabled.");
                 }
 
                 if (string.IsNullOrWhiteSpace(searchConfig.ApiKey))
@@ -290,7 +293,21 @@ namespace PxApi
                     throw new InvalidOperationException("The SEARCH_API_KEY environment variable must be set when the SearchController feature is enabled.");
                 }
 
-                ElasticsearchClientSettings esSettings = new(searchConfig.CloudId, new ApiKey(searchConfig.ApiKey));
+                ElasticsearchClientSettings esSettings;
+                if (hasEndpointUrl)
+                {
+                    if (!Uri.TryCreate(searchConfig.EndpointUrl, UriKind.Absolute, out Uri? endpoint)
+                        || endpoint.Scheme is not ("http" or "https"))
+                    {
+                        throw new InvalidOperationException("Search:EndpointUrl must be an absolute HTTP or HTTPS URL.");
+                    }
+
+                    esSettings = new ElasticsearchClientSettings(endpoint).Authentication(new ApiKey(searchConfig.ApiKey));
+                }
+                else
+                {
+                    esSettings = new ElasticsearchClientSettings(searchConfig.CloudId, new ApiKey(searchConfig.ApiKey));
+                }
 
                 if (!string.IsNullOrWhiteSpace(searchConfig.ProxyAddress))
                 {

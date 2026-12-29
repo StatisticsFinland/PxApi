@@ -1,12 +1,91 @@
+using Elastic.Clients.Elasticsearch;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using PxApi.Configuration;
+using PxApi.Services;
+using PxApi.Services.Search;
 using PxApi.UnitTests.Utils;
+using System.Text;
 
 namespace PxApi.UnitTests.ConfigurationTests
 {
     [TestFixture]
     public class AppSettingsTests
     {
+        [Test]
+        public void SearchConfig_SemanticValuesBindAndValidate()
+        {
+            IConfiguration configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Search:SemanticIndices:fi:StatFin"] = "px-api-fi",
+                ["Search:K"] = "150",
+                ["Search:NumCandidates"] = "300",
+                ["Search:MaximumPageableResults"] = "100",
+                ["Search:TrackTotalHits"] = "100",
+                ["Search:Similarity"] = "0.30"
+            }).Build();
+            SearchConfig config = new(configuration.GetSection("Search"));
+            config.Validate();
+            Assert.That(config.SemanticIndices["fi"]["StatFin"], Is.EqualTo("px-api-fi"));
+            Assert.That(config.K, Is.EqualTo(150));
+            Assert.That(config.NumCandidates, Is.EqualTo(300));
+            Assert.That(config.MaximumPageableResults, Is.EqualTo(100));
+            Assert.That(config.TrackTotalHits, Is.EqualTo(100));
+            Assert.That(config.Similarity, Is.EqualTo(0.30));
+        }
+
+        [TestCase("Search:K", "0")]
+        [TestCase("Search:NumCandidates", "199")]
+        [TestCase("Search:MaximumPageableResults", "201")]
+        [TestCase("Search:TrackTotalHits", "0")]
+        [TestCase("Search:Similarity", "1.1")]
+        public void SearchConfig_InvalidSemanticValuesAreRejected(string key, string value)
+        {
+            IConfiguration configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { [key] = value }).Build();
+            SearchConfig config = new(configuration.GetSection("Search"));
+            Assert.Throws<InvalidOperationException>(config.Validate);
+        }
+
+        [Test]
+        public void SearchConfig_DefaultsToNoSemanticIndexOrSimilarity()
+        {
+            IConfiguration configuration = new ConfigurationBuilder().Build();
+            SearchConfig config = new(configuration.GetSection("Search"));
+            config.Validate();
+            Assert.That(config.SemanticIndices, Is.Empty);
+            Assert.That(config.Similarity, Is.Null);
+        }
+
+        [Test]
+        public void SearchConfig_RejectsAmbiguousSemanticIndex()
+        {
+            IConfiguration configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Search:SemanticIndices:fi:StatFin"] = "px-*"
+            }).Build();
+            Assert.Throws<InvalidOperationException>(() => new SearchConfig(configuration.GetSection("Search")));
+        }
+
+        [Test]
+        public void SearchConfig_WhenEndpointUrlProvided_LoadsServerlessEndpoint()
+        {
+            IConfiguration configuration = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Search:EndpointUrl"] = "https://search.example.test",
+                    ["Search:IndexPrefix"] = "px"
+                })
+                .Build();
+
+            SearchConfig searchConfig = new(configuration.GetSection("Search"));
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(searchConfig.EndpointUrl, Is.EqualTo("https://search.example.test"));
+                Assert.That(searchConfig.IndexPrefix, Is.EqualTo("px"));
+            }
+        }
+
         [Test]
         public void AppSettings_WhenCacheConfigurationProvided_ShouldLoadCacheSettings()
         {
@@ -68,6 +147,92 @@ namespace PxApi.UnitTests.ConfigurationTests
                 Assert.That(AppSettings.Active.Cache.DefaultFileListSize, Is.EqualTo(350000));
                 Assert.That(AppSettings.Active.Cache.DefaultMetaSize, Is.EqualTo(200000));
                 Assert.That(AppSettings.Active.Cache.DefaultAliasSize, Is.EqualTo(256));
+            }
+        }
+
+        [TestFixture]
+        [NonParallelizable]
+        public class SearchStartupTests
+        {
+            private const string ApiKeyVariable = "SEARCH_API_KEY";
+            private string? previousApiKey;
+
+            [SetUp]
+            public void SetUp()
+            {
+                previousApiKey = Environment.GetEnvironmentVariable(ApiKeyVariable);
+                Environment.SetEnvironmentVariable(ApiKeyVariable, "synthetic-test-key");
+            }
+
+            [TearDown]
+            public void TearDown()
+            {
+                Environment.SetEnvironmentVariable(ApiKeyVariable, null);
+                try
+                {
+                    TestConfigFactory.BuildAndLoad(TestConfigFactory.Base());
+                }
+                finally
+                {
+                    Environment.SetEnvironmentVariable(ApiKeyVariable, previousApiKey);
+                }
+            }
+
+            [TestCase(true)]
+            [TestCase(false)]
+            public void AddServices_WithValidSearchConnection_RegistersElasticsearch(bool useEndpoint)
+            {
+                string cloudId = "test:" + Convert.ToBase64String(Encoding.UTF8.GetBytes("example.test$node$kibana"));
+                LoadSearchSettings(useEndpoint ? "" : cloudId, useEndpoint ? "https://search.example.test" : "", "px");
+                ServiceCollection services = new();
+
+                Program.AddServices(services);
+
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(services.Single(s => s.ServiceType == typeof(ElasticsearchClient)).ImplementationInstance,
+                        Is.InstanceOf<ElasticsearchClient>());
+                    Assert.That(services.Single(s => s.ServiceType == typeof(ISearchService)).ImplementationType,
+                        Is.EqualTo(typeof(ElasticSearchService)));
+                }
+            }
+
+            [TestCase("", "", "px", "Exactly one of CloudId or EndpointUrl")]
+            [TestCase("configured", "https://search.example.test", "px", "Exactly one of CloudId or EndpointUrl")]
+            [TestCase("", "https://search.example.test", "", "IndexPrefix")]
+            [TestCase("", "not-a-url", "px", "absolute HTTP or HTTPS URL")]
+            [TestCase("", "ftp://search.example.test", "px", "absolute HTTP or HTTPS URL")]
+            public void AddServices_WithInvalidSearchConnection_RejectsConfiguration(
+                string cloudId, string endpoint, string indexPrefix, string expectedMessage)
+            {
+                LoadSearchSettings(cloudId, endpoint, indexPrefix);
+
+                InvalidOperationException? exception = Assert.Throws<InvalidOperationException>(
+                    () => Program.AddServices(new ServiceCollection()));
+
+                Assert.That(exception!.Message, Does.Contain(expectedMessage));
+            }
+
+            [Test]
+            public void AddServices_WithoutApiKey_RejectsSearchConfiguration()
+            {
+                Environment.SetEnvironmentVariable(ApiKeyVariable, null);
+                LoadSearchSettings("", "https://search.example.test", "px");
+
+                InvalidOperationException? exception = Assert.Throws<InvalidOperationException>(
+                    () => Program.AddServices(new ServiceCollection()));
+
+                Assert.That(exception!.Message, Does.Contain(ApiKeyVariable));
+            }
+
+            private static void LoadSearchSettings(string cloudId, string endpoint, string indexPrefix)
+            {
+                Dictionary<string, string?> settings = TestConfigFactory.Base();
+                settings["FeatureManagement:SearchController"] = "true";
+                settings["Search:CloudId"] = cloudId;
+                settings["Search:EndpointUrl"] = endpoint;
+                settings["Search:IndexPrefix"] = indexPrefix;
+                TestConfigFactory.BuildAndLoad(settings);
             }
         }
     }

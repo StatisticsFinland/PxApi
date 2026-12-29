@@ -49,9 +49,9 @@ namespace PxApi.Controllers
         /// Searches across all databases for tables, dimensions, and values.
         /// </summary>
         /// <param name="q">Search query string.</param>
-        /// <param name="scope">Optional search scope (case-insensitive). Accepted values: content (default, searches title/source/note/content variable/used-for), dimension (classificatory variable names), value (classificatory variable values), geo (geographic variable values), all (all fields combined). Returns 400 if the value is provided but not recognized.</param>
+        /// <param name="scope">Optional search scope: content (default), dimension, value, geo, all, or semantic. The first five scopes use lexical search; semantic uses a separately configured semantic index.</param>
         /// <param name="lang">Optional language code (ISO 639-1). Defaults to the configured default language.</param>
-        /// <param name="page">Optional 1-based page number, default value is 1.</param>
+        /// <param name="page">Optional 1-based page number, default value is 1. Semantic searches have a configured result limit.</param>
         /// <param name="pageSize">Optional number of items per page (1-100), default value is 20.</param>
         /// <param name="ct">Cancellation token bound to the client request lifetime.</param>
         /// <returns>Search results with paging information.</returns>
@@ -125,12 +125,23 @@ namespace PxApi.Controllers
 
                 try
                 {
-                    // Elasticsearch multi_match treats the query as literal text (no query DSL parsing),
-                    // so user input is safe from injection. Length is validated above.
+                    // The Elasticsearch queries treat user input as text rather than Query DSL.
+                    // Length is validated above.
                     SearchHitResponse response = await searchService.SearchAsync(sanitizedQuery, target, actualLang, page, pageSize, ct);
                     SearchResponse enrichedResponse = await BuildSearchResponseAsync(response, actualLang, ct);
                     ObserveResults(observation, response, enrichedResponse);
                     return Ok(enrichedResponse);
+                }
+                catch (ArgumentOutOfRangeException ex) when (ex.ParamName == "page")
+                {
+                    observation?.Reject(LoggerConsts.Query.ErrorCode.InvalidPaging);
+                    return BadRequest(ex.Message);
+                }
+                catch (SemanticSearchNotConfiguredException ex)
+                {
+                    observation?.Reject(LoggerConsts.Query.ErrorCode.SearchUnavailable);
+                    logger.LogWarning(ex, "Semantic search is not configured for this request.");
+                    return StatusCode(StatusCodes.Status503ServiceUnavailable, "Semantic search is not available for the requested language or database.");
                 }
                 catch (SearchUnavailableException ex)
                 {
@@ -152,9 +163,9 @@ namespace PxApi.Controllers
         /// </summary>
         /// <param name="database">Unique identifier of the database.</param>
         /// <param name="q">Search query string.</param>
-        /// <param name="scope">Optional search scope (case-insensitive). Accepted values: content (default, searches title/source/note/content variable/used-for), dimension (classificatory variable names), value (classificatory variable values), geo (geographic variable values), all (all fields combined). Returns 400 if the value is provided but not recognized.</param>
+        /// <param name="scope">Optional search scope: content (default), dimension, value, geo, all, or semantic. The first five scopes use lexical search; semantic uses a separately configured semantic index.</param>
         /// <param name="lang">Optional language code (ISO 639-1). Defaults to the configured default language.</param>
-        /// <param name="page">Optional 1-based page number, default value is 1.</param>
+        /// <param name="page">Optional 1-based page number, default value is 1. Semantic searches have a configured result limit.</param>
         /// <param name="pageSize">Optional number of items per page (1-100), default value is 20.</param>
         /// <param name="ct">Cancellation token bound to the client request lifetime.</param>
         /// <returns>Search results scoped to the database with paging information.</returns>
@@ -242,12 +253,23 @@ namespace PxApi.Controllers
 
                 try
                 {
-                    // Elasticsearch multi_match treats the query as literal text (no query DSL parsing),
-                    // so user input is safe from injection. Length is validated above.
+                    // The Elasticsearch queries treat user input as text rather than Query DSL.
+                    // Length is validated above.
                     SearchHitResponse response = await searchService.SearchDatabaseAsync(dbRef.Value.Id, sanitizedQuery, target, actualLang, page, pageSize, ct);
                     SearchResponse enrichedResponse = await BuildSearchResponseAsync(response, actualLang, ct);
                     ObserveResults(observation, response, enrichedResponse);
                     return Ok(enrichedResponse);
+                }
+                catch (ArgumentOutOfRangeException ex) when (ex.ParamName == "page")
+                {
+                    observation?.Reject(LoggerConsts.Query.ErrorCode.InvalidPaging);
+                    return BadRequest(ex.Message);
+                }
+                catch (SemanticSearchNotConfiguredException ex)
+                {
+                    observation?.Reject(LoggerConsts.Query.ErrorCode.SearchUnavailable);
+                    logger.LogWarning(ex, "Semantic search is not configured for this request.");
+                    return StatusCode(StatusCodes.Status503ServiceUnavailable, "Semantic search is not available for the requested language or database.");
                 }
                 catch (SearchUnavailableException ex)
                 {

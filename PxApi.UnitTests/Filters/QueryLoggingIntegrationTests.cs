@@ -29,6 +29,7 @@ using PxApi.UnitTests.ModelBuilderTests;
 using PxApi.UnitTests.Utils;
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.IO.Compression;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -51,6 +52,11 @@ public class QueryLoggingIntegrationTests
     private JsonElement? backendTotal;
     private bool malformedBackendResponse;
     private string backendErrorType = "test_error";
+    private string? backendRequestBody;
+    private string? backendRequestPath;
+    private bool backendTimedOut;
+    private bool backendFailedShard;
+    private JsonElement? backendHits;
 
     [SetUp]
     public async Task SetUp()
@@ -62,6 +68,11 @@ public class QueryLoggingIntegrationTests
         backendTotal = null;
         malformedBackendResponse = false;
         backendErrorType = "test_error";
+        backendRequestBody = null;
+        backendRequestPath = null;
+        backendTimedOut = false;
+        backendFailedShard = false;
+        backendHits = null;
         Dictionary<string, string?> config = TestConfigFactory.Merge(TestConfigFactory.Base(), TestConfigFactory.MountedDb(0, "db", "."));
         WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -84,6 +95,7 @@ public class QueryLoggingIntegrationTests
         PxFileRef file = PxFileRef.ValidateAndCreate("table", database);
         IReadOnlyMatrixMetadata metadata = TestMockMetaBuilder.GetMockMetadata();
         source.Setup(instance => instance.GetDataBaseReference("db")).Returns(database);
+        source.Setup(instance => instance.GetAllDataBaseReferences()).Returns([database]);
         source.Setup(instance => instance.GetFileReferenceCachedAsync("table", database, It.IsAny<CancellationToken>())).ReturnsAsync(file);
         source.Setup(instance => instance.GetFileListCachedAsync(database, It.IsAny<CancellationToken>()))
             .ReturnsAsync(ImmutableSortedDictionary<string, PxFileRef>.Empty.Add("table", file));
@@ -114,6 +126,18 @@ public class QueryLoggingIntegrationTests
         application.MapPost("/test-elasticsearch/{**path}", async (HttpContext context) =>
         {
             Interlocked.Increment(ref backendRequests);
+            backendRequestPath = context.Request.Path.Value;
+            if (context.Request.Headers.ContentEncoding.Any(encoding => encoding?.Equals("gzip", StringComparison.OrdinalIgnoreCase) == true))
+            {
+                using GZipStream decompressor = new(context.Request.Body, CompressionMode.Decompress, leaveOpen: true);
+                using StreamReader reader = new(decompressor, Encoding.UTF8);
+                backendRequestBody = await reader.ReadToEndAsync(context.RequestAborted);
+            }
+            else
+            {
+                using StreamReader reader = new(context.Request.Body, Encoding.UTF8);
+                backendRequestBody = await reader.ReadToEndAsync(context.RequestAborted);
+            }
             context.Response.StatusCode = backendStatus;
             context.Response.Headers["X-Elastic-Product"] = "Elasticsearch";
             if (malformedBackendResponse)
@@ -127,9 +151,9 @@ public class QueryLoggingIntegrationTests
                 await context.Response.WriteAsJsonAsync(new { error = new { type = backendErrorType, reason = "Test backend error." }, status = backendStatus });
                 return;
             }
-            Dictionary<string, object?> hits = new() { ["hits"] = Array.Empty<object>() };
+            Dictionary<string, object?> hits = new() { ["hits"] = backendHits.HasValue ? backendHits.Value : Array.Empty<object>() };
             if (backendTotal.HasValue) hits["total"] = backendTotal.Value;
-            await context.Response.WriteAsJsonAsync(new { took = 1, timed_out = false, _shards = new { total = 1, successful = 1, skipped = 0, failed = 0 }, hits });
+            await context.Response.WriteAsJsonAsync(new { took = 1, timed_out = backendTimedOut, _shards = new { total = 1, successful = backendFailedShard ? 0 : 1, skipped = 0, failed = backendFailedShard ? 1 : 0 }, hits });
         });
         Assert.That(logger.Diagnostics.Where(entry => entry.Category == typeof(Program).FullName), Is.Empty);
         await application.StartAsync();
@@ -743,6 +767,325 @@ public class QueryLoggingIntegrationTests
         }
     }
 
+    [TestCase("/meta/search?q=population%20trend&scope=semantic&page=2&pageSize=10")]
+    [TestCase("/meta/databases/db/search?q=population%20trend&scope=semantic")]
+    public async Task SemanticSearch_UsesFixedKnnAndDatabasePrefilter(string route)
+    {
+        backendStatus = 200;
+        UseLoopbackSearchBackend(semantic: true);
+
+        using HttpResponseMessage response = await client.GetAsync(route);
+        await response.Content.ReadAsByteArrayAsync();
+        using JsonDocument body = JsonDocument.Parse(backendRequestBody!);
+        JsonElement knn = body.RootElement.GetProperty("query").GetProperty("knn");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(body.RootElement.GetProperty("from").GetInt32(), Is.Zero);
+            Assert.That(body.RootElement.GetProperty("size").GetInt32(), Is.EqualTo(200));
+            Assert.That(knn.GetProperty("k").GetInt32(), Is.EqualTo(200));
+            Assert.That(knn.GetProperty("num_candidates").GetInt32(), Is.EqualTo(400));
+            Assert.That(knn.GetProperty("similarity").GetSingle(), Is.EqualTo(0.3f));
+            Assert.That(knn.GetProperty("query_vector_builder").GetProperty("text_embedding").GetProperty("model_text").GetString(), Is.EqualTo("population trend"));
+            Assert.That(backendRequestPath, Does.Contain("semantic-fi"));
+            JsonElement filter = knn.GetProperty("filter").GetProperty("bool").GetProperty("should");
+            JsonElement term = filter.ValueKind == JsonValueKind.Array ? filter[0] : filter;
+            Assert.That(term.GetProperty("term").GetProperty("database").GetProperty("value").GetString(), Is.EqualTo("db"));
+        }
+    }
+
+    [Test]
+    public async Task SemanticSearch_CountsValidatedHitsBeforePaging()
+    {
+        backendStatus = 200;
+        backendTotal = JsonSerializer.Deserialize<JsonElement>("{\"value\":200,\"relation\":\"gte\"}");
+        backendHits = JsonSerializer.Deserialize<JsonElement>("""[{"_index":"test","_id":"table","_score":1,"_source":{"database":"db"}},{"_index":"test","_id":"table","_score":1,"_source":{"database":"db"}}]""");
+        UseLoopbackSearchBackend(semantic: true);
+
+        using HttpResponseMessage response = await client.GetAsync("/meta/search?q=population%20trend&scope=semantic&page=2&pageSize=1");
+        string responseBody = await response.Content.ReadAsStringAsync();
+        using JsonDocument responseJson = JsonDocument.Parse(responseBody);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(responseJson.RootElement.GetProperty("pagingInfo").GetProperty("totalItems").GetInt32(), Is.EqualTo(1));
+            Assert.That(responseJson.RootElement.GetProperty("results").GetArrayLength(), Is.Zero);
+            source.Verify(s => s.GetMetadataCachedAsync(It.IsAny<PxFileRef>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+    }
+
+    [TestCase(5, 2, 2, "eq", "/meta/search")]
+    [TestCase(200, 10, 20, "gte", "/meta/databases/db/search")]
+    public async Task SemanticSearch_LaterPagesReturnRankedResultsAndEnrichOnlyPage(
+        int hitCount, int page, int pageSize, string relation, string route)
+    {
+        string[] tableIds = Enumerable.Range(1, hitCount).Select(i => $"table{i:D3}").ToArray();
+        string[] expectedPage = tableIds.Skip((page - 1) * pageSize).Take(pageSize).ToArray();
+        DataBaseRef database = DataBaseRef.Create("db");
+
+        foreach (string id in tableIds)
+        {
+            PxFileRef file = PxFileRef.ValidateAndCreate(id, database);
+            source.Setup(s => s.GetFileReferenceCachedAsync(id, database, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(file);
+        }
+        source.Setup(s => s.GetMetadataCachedAsync(It.IsAny<PxFileRef>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((PxFileRef file, CancellationToken _) => TestMockMetaBuilder.GetMockMetadata(tableId: file.Id));
+        backendStatus = 200;
+        backendTotal = JsonSerializer.SerializeToElement(new { value = hitCount, relation });
+        backendHits = JsonSerializer.SerializeToElement(tableIds.Select((id, i) => new
+        {
+            _index = "test",
+            _id = id,
+            _score = hitCount - i,
+            _source = new { database = "db" }
+        }));
+        UseLoopbackSearchBackend(semantic: true);
+
+        using HttpResponseMessage response = await client.GetAsync($"{route}?q=population&scope=semantic&page={page}&pageSize={pageSize}");
+        using JsonDocument body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        JsonElement paging = body.RootElement.GetProperty("pagingInfo");
+        string?[] actualPage = body.RootElement.GetProperty("results").EnumerateArray()
+            .Select(result => result.GetProperty("table").GetProperty("tableId").GetString()).ToArray();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(paging.GetProperty("totalItems").GetInt32(), Is.EqualTo(hitCount));
+            Assert.That(paging.GetProperty("currentPage").GetInt32(), Is.EqualTo(page));
+            Assert.That(paging.GetProperty("pageSize").GetInt32(), Is.EqualTo(pageSize));
+            Assert.That(actualPage, Is.EqualTo(expectedPage));
+            source.Verify(s => s.GetMetadataCachedAsync(It.IsAny<PxFileRef>(), It.IsAny<CancellationToken>()), Times.Exactly(expectedPage.Length));
+            source.Verify(s => s.GetMetadataCachedAsync(It.Is<PxFileRef>(file => !expectedPage.Contains(file.Id)), It.IsAny<CancellationToken>()), Times.Never);
+        }
+    }
+
+    [Test]
+    public async Task SemanticSearch_EmptyBoundedRankingReportsZero()
+    {
+        backendStatus = 200;
+        backendTotal = JsonSerializer.Deserialize<JsonElement>("""{"value":200,"relation":"gte"}""");
+        UseLoopbackSearchBackend(semantic: true);
+        using HttpResponseMessage response = await client.GetAsync("/meta/search?q=population%20trend&scope=semantic");
+        using JsonDocument result = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(result.RootElement.GetProperty("pagingInfo").GetProperty("totalItems").GetInt32(), Is.Zero);
+        Assert.That(result.RootElement.GetProperty("results").GetArrayLength(), Is.Zero);
+    }
+
+    [Test]
+    public async Task SemanticSearch_PageBeyondWindow_ReturnsBadRequestWithoutCallingBackend()
+    {
+        UseLoopbackSearchBackend(semantic: true);
+
+        using HttpResponseMessage response = await client.GetAsync("/meta/search?q=population%20trend&scope=semantic&page=11&pageSize=20");
+        string body = await response.Content.ReadAsStringAsync();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+            Assert.That(body, Does.Contain("200"));
+            Assert.That(backendRequests, Is.Zero);
+            Assert.That(Completion()["error_code"], Is.EqualTo("invalid_paging"));
+        }
+    }
+
+    [Test]
+    public async Task SemanticSearch_TimedOutResponseReturnsUnavailable()
+    {
+        backendStatus = 200;
+        backendTimedOut = true;
+        UseLoopbackSearchBackend(semantic: true);
+        using HttpResponseMessage response = await client.GetAsync("/meta/search?q=population%20trend&scope=semantic");
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+    }
+
+    [TestCase("/meta/search?q=test&scope=semantic&lang=sv")]
+    [TestCase("/meta/databases/other/search?q=test&scope=semantic&lang=fi")]
+    public async Task SemanticSearch_UnconfiguredLanguageOrDatabaseReturnsExplicitUnavailable(string route)
+    {
+        source.Setup(s => s.GetDataBaseReference("other")).Returns(DataBaseRef.Create("other"));
+        UseLoopbackSearchBackend(semantic: true);
+        using HttpResponseMessage response = await client.GetAsync(route);
+        string body = await response.Content.ReadAsStringAsync();
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+        Assert.That(body, Does.Contain("Semantic search is not available"));
+        Assert.That(backendRequests, Is.Zero);
+    }
+
+    [Test]
+    public async Task SemanticSearch_GlobalRequestDoesNotSilentlyOmitUnconfiguredDatabase()
+    {
+        source.Setup(s => s.GetAllDataBaseReferences()).Returns([DataBaseRef.Create("db"), DataBaseRef.Create("other")]);
+        UseLoopbackSearchBackend(semantic: true);
+        using HttpResponseMessage response = await client.GetAsync("/meta/search?q=test&scope=semantic");
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+        Assert.That(backendRequests, Is.Zero);
+    }
+
+    [Test]
+    public async Task SemanticSearch_GlobalRequestPrefiltersAllConfiguredDatabases()
+    {
+        backendStatus = 200;
+        source.Setup(s => s.GetAllDataBaseReferences()).Returns([DataBaseRef.Create("db"), DataBaseRef.Create("other")]);
+        UseLoopbackSearchBackend(semantic: true, otherIndex: "semantic-fi");
+        using HttpResponseMessage response = await client.GetAsync("/meta/search?q=test&scope=semantic");
+        await response.Content.ReadAsByteArrayAsync();
+        using JsonDocument request = JsonDocument.Parse(backendRequestBody!);
+        JsonElement choices = request.RootElement.GetProperty("query").GetProperty("knn").GetProperty("filter").GetProperty("bool").GetProperty("should");
+        string?[] databases = choices.EnumerateArray().Select(c => c.GetProperty("term").GetProperty("database").GetProperty("value").GetString()).ToArray();
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(databases, Is.EquivalentTo(new[] { "db", "other" }));
+    }
+
+    [Test]
+    public async Task SemanticSearch_GlobalRequestWithDifferentIndicesReturnsUnavailable()
+    {
+        source.Setup(s => s.GetAllDataBaseReferences()).Returns([DataBaseRef.Create("db"), DataBaseRef.Create("other")]);
+        UseLoopbackSearchBackend(semantic: true, otherIndex: "other-fi");
+        using HttpResponseMessage response = await client.GetAsync("/meta/search?q=test&scope=semantic");
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+        Assert.That(backendRequests, Is.Zero);
+    }
+
+    [Test]
+    public async Task SemanticSearch_FailedShardReturnsUnavailable()
+    {
+        backendStatus = 200;
+        backendFailedShard = true;
+        UseLoopbackSearchBackend(semantic: true);
+        using HttpResponseMessage response = await client.GetAsync("/meta/search?q=population%20trend&scope=semantic");
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+    }
+
+    [Test]
+    public async Task SemanticSearch_UnknownTableDoesNotAdvertiseExactCount()
+    {
+        backendStatus = 200;
+        backendHits = JsonSerializer.Deserialize<JsonElement>("""[{"_index":"test","_id":"missing","_score":1,"_source":{"database":"db"}}]""");
+        UseLoopbackSearchBackend(semantic: true);
+        using HttpResponseMessage response = await client.GetAsync("/meta/search?q=population%20trend&scope=semantic");
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.InternalServerError));
+    }
+
+    [Test]
+    public async Task SemanticSearch_CustomLimitsAndDisabledSimilarityAreSent()
+    {
+        backendStatus = 200;
+        UseLoopbackSearchBackend(semantic: true, similarity: null, k: 100, numCandidates: 300, maxResults: 75, trackTotalHits: 80);
+        using HttpResponseMessage response = await client.GetAsync("/meta/search?q=population%20trend&scope=semantic");
+        await response.Content.ReadAsByteArrayAsync();
+        using JsonDocument body = JsonDocument.Parse(backendRequestBody!);
+        JsonElement knn = body.RootElement.GetProperty("query").GetProperty("knn");
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(body.RootElement.GetProperty("size").GetInt32(), Is.EqualTo(75));
+        Assert.That(body.RootElement.GetProperty("track_total_hits").GetInt32(), Is.EqualTo(80));
+        Assert.That(knn.GetProperty("k").GetInt32(), Is.EqualTo(100));
+        Assert.That(knn.GetProperty("num_candidates").GetInt32(), Is.EqualTo(300));
+        Assert.That(knn.TryGetProperty("similarity", out _), Is.False);
+    }
+
+    [Test]
+    public async Task SemanticSearch_EnrichesOnlySelectedResultAndPreservesHighlight()
+    {
+        backendStatus = 200;
+        backendHits = JsonSerializer.Deserialize<JsonElement>("""[{"_index":"test","_id":"table","_score":1,"_source":{"database":"db"},"highlight":{"title":["<em>Population</em>"]}}]""");
+        UseLoopbackSearchBackend(semantic: true);
+        using HttpResponseMessage response = await client.GetAsync("/meta/search?q=population%20trend&scope=semantic");
+        using JsonDocument body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(body.RootElement.GetProperty("query").GetProperty("target").GetString(), Is.EqualTo("Semantic"));
+        Assert.That(body.RootElement.GetProperty("pagingInfo").GetProperty("totalItems").GetInt32(), Is.EqualTo(1));
+        Assert.That(body.RootElement.GetProperty("results")[0].GetProperty("matches")[0].GetProperty("matchedText").GetString(), Is.EqualTo("<em>Population</em>"));
+        source.Verify(s => s.GetMetadataCachedAsync(It.IsAny<PxFileRef>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Test]
+    public async Task SemanticScope_TableIdStillUsesKnn()
+    {
+        backendStatus = 200;
+        UseLoopbackSearchBackend(semantic: true);
+        using HttpResponseMessage response = await client.GetAsync("/meta/databases/db/search?q=table&scope=semantic");
+        await response.Content.ReadAsByteArrayAsync();
+        using JsonDocument request = JsonDocument.Parse(backendRequestBody!);
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(request.RootElement.GetProperty("query").TryGetProperty("knn", out _), Is.True);
+        Assert.That(request.RootElement.GetProperty("query").TryGetProperty("ids", out _), Is.False);
+    }
+
+    [Test]
+    public async Task SemanticScope_TableIdRejectsTimedOutResults()
+    {
+        backendStatus = 200;
+        backendTimedOut = true;
+        UseLoopbackSearchBackend(semantic: true);
+        using HttpResponseMessage response = await client.GetAsync("/meta/databases/db/search?q=table&scope=semantic");
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+    }
+
+    [TestCase("content", "title")]
+    [TestCase("dimension", "classificatory_variable_names")]
+    [TestCase("value", "classificatory_variable_values")]
+    [TestCase("geo", "geo_variable_values")]
+    [TestCase("all", "geo_variable_values")]
+    public async Task ExistingScopes_RemainLexical(string scope, string expectedField)
+    {
+        backendStatus = 200;
+        UseLoopbackSearchBackend(semantic: true);
+
+        using HttpResponseMessage response = await client.GetAsync($"/meta/search?q=term&scope={scope}");
+        await response.Content.ReadAsByteArrayAsync();
+        using JsonDocument body = JsonDocument.Parse(backendRequestBody!);
+        JsonElement multiMatch = body.RootElement.GetProperty("query").GetProperty("multi_match");
+        JsonElement lexicalFields = multiMatch.GetProperty("fields");
+        IEnumerable<string?> fieldNames = lexicalFields.ValueKind == JsonValueKind.Array
+            ? lexicalFields.EnumerateArray().Select(field => field.GetString())
+            : [lexicalFields.GetString()];
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(body.RootElement.TryGetProperty("retriever", out _), Is.False);
+            Assert.That(backendRequestPath, Does.Contain("test-fi"));
+            Assert.That(fieldNames, Does.Contain(expectedField));
+        }
+    }
+
+    [Test]
+    public async Task DefaultScope_UsesLexicalContentEvenWhenSemanticIndexIsConfigured()
+    {
+        backendStatus = 200;
+        UseLoopbackSearchBackend(semantic: true);
+        using HttpResponseMessage response = await client.GetAsync("/meta/search?q=population");
+        using JsonDocument result = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        using JsonDocument request = JsonDocument.Parse(backendRequestBody!);
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(result.RootElement.GetProperty("query").GetProperty("target").GetString(), Is.EqualTo("Content"));
+        Assert.That(request.RootElement.GetProperty("query").TryGetProperty("multi_match", out _), Is.True);
+        Assert.That(backendRequestPath, Does.Contain("test-fi"));
+    }
+
+    [Test]
+    public async Task LexicalSearch_DoesNotUseSemanticPagingLimit()
+    {
+        backendStatus = 200;
+        backendTotal = JsonSerializer.Deserialize<JsonElement>("{\"value\":2500,\"relation\":\"eq\"}");
+        UseLoopbackSearchBackend();
+
+        using HttpResponseMessage response = await client.GetAsync("/meta/search?q=term&scope=geo&page=101&pageSize=20");
+        using JsonDocument responseJson = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        using JsonDocument request = JsonDocument.Parse(backendRequestBody!);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(request.RootElement.GetProperty("from").GetInt32(), Is.EqualTo(2000));
+            Assert.That(responseJson.RootElement.GetProperty("pagingInfo").GetProperty("totalItems").GetInt32(), Is.EqualTo(2500));
+        }
+    }
+
     [Test]
     public async Task MalformedSearchBackendResponse_PreservesSdkTransportException()
     {
@@ -784,17 +1127,27 @@ public class QueryLoggingIntegrationTests
         }
     }
 
-    private void UseLoopbackSearchBackend()
+    private void UseLoopbackSearchBackend(bool semantic = false, string? similarity = "0.30", int k = 200, int numCandidates = 400, int maxResults = 200, int trackTotalHits = 200, string? otherIndex = null)
     {
         application.Configuration["FeatureManagement:SearchController"] = "true";
-        IConfiguration configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        Dictionary<string, string?> values = new()
         {
-            ["Search:IndexPrefix"] = "test"
-        }).Build();
+            ["Search:IndexPrefix"] = "test",
+            ["Search:Similarity"] = semantic ? similarity : null,
+            ["Search:K"] = k.ToString(),
+            ["Search:NumCandidates"] = numCandidates.ToString(),
+            ["Search:MaximumPageableResults"] = maxResults.ToString(),
+            ["Search:TrackTotalHits"] = trackTotalHits.ToString()
+        };
+        if (semantic) values["Search:SemanticIndices:fi:db"] = "semantic-fi";
+        if (otherIndex is not null) values["Search:SemanticIndices:fi:other"] = otherIndex;
+        IConfiguration configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
         ElasticsearchClientSettings settings = new ElasticsearchClientSettings(new Uri(client.BaseAddress!, "test-elasticsearch/")).MaximumRetries(0).DisableAutomaticProxyDetection();
-        ElasticSearchService backend = new(new ElasticsearchClient(settings), new SearchConfig(configuration.GetSection("Search")));
+        ElasticSearchService backend = new(new ElasticsearchClient(settings), new SearchConfig(configuration.GetSection("Search")), source.Object);
         search.Setup(instance => instance.SearchAsync(It.IsAny<string>(), It.IsAny<SearchTarget>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .Returns((string query, SearchTarget target, string language, int page, int pageSize, CancellationToken token) => backend.SearchAsync(query, target, language, page, pageSize, token));
+        search.Setup(instance => instance.SearchDatabaseAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<SearchTarget>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .Returns((string database, string query, SearchTarget target, string language, int page, int pageSize, CancellationToken token) => backend.SearchDatabaseAsync(database, query, target, language, page, pageSize, token));
     }
 
     private sealed class DiagnosticBinaryConnector(DataBaseRef database, ILogger<BinaryBlobDataBaseConnector> connectorLogger)

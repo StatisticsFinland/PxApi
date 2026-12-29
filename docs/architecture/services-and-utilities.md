@@ -115,8 +115,10 @@ audit-file isolation.
 
 **Files**: `PxApi/Services/ISearchService.cs`, `PxApi/Services/Search/ElasticSearchService.cs`
 
-Abstracts full-text search over Elasticsearch:
-- Builds `multi_match` queries across table names, dimension names, and value labels
+Abstracts search over Elasticsearch:
+- Uses lexical `multi_match` for the existing scopes and semantic `knn` on `semantic_content` only for `scope=semantic`
+- Selects semantic indices by configured language and database, without an automatic lexical fallback
+- Validates and deduplicates bounded semantic hits before paging; only selected results are enriched
 - Supports optional database-scoped filtering
 - Requests highlights from Elasticsearch
 - Maps hits into internal `SearchHit` / `SearchResultItem` models

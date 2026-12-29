@@ -9,28 +9,38 @@ namespace PxApi.Models.Search
     public enum SearchTarget
     {
         /// <summary>
-        /// Search table-level content fields: title, source, note, content variable, and used-for description.
+        /// Search table-level content fields lexically.
         /// </summary>
         Content,
 
         /// <summary>
-        /// Search classificatory variable names.
+        /// Search classificatory variable names lexically.
         /// </summary>
         Dimension,
 
         /// <summary>
-        /// Search classificatory variable values.
+        /// Search classificatory variable values lexically.
         /// </summary>
         Value,
 
         /// <summary>
-        /// Search geographic variable values.
+        /// Search geographic variable values lexically.
         /// </summary>
         Geo,
 
         /// <summary>
-        /// Search all fields.
+        /// Search all lexical fields.
         /// </summary>
-        All
+        All,
+
+        /// <summary>
+        /// Search the configured semantic index.
+        /// </summary>
+        Semantic
+    }
+
+    internal static class SearchPagination
+    {
+        internal static long Offset(int page, int pageSize) => ((long)page - 1) * pageSize;
     }
 }
