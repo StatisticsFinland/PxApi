@@ -188,12 +188,18 @@ namespace PxApi.UnitTests.ConfigurationTests
 
                 Program.AddServices(services);
 
+                ElasticsearchClient client = (ElasticsearchClient)services.Single(s => s.ServiceType == typeof(ElasticsearchClient)).ImplementationInstance!;
+                var authentication = client.Transport.Configuration.Authentication;
+                Assert.That(authentication, Is.Not.Null);
+                Assert.That(authentication.TryGetAuthorizationParameters(out string? apiKey), Is.True);
                 using (Assert.EnterMultipleScope())
                 {
-                    Assert.That(services.Single(s => s.ServiceType == typeof(ElasticsearchClient)).ImplementationInstance,
-                        Is.InstanceOf<ElasticsearchClient>());
                     Assert.That(services.Single(s => s.ServiceType == typeof(ISearchService)).ImplementationType,
                         Is.EqualTo(typeof(ElasticSearchService)));
+                    Assert.That(client.Transport.Configuration.NodePool.Nodes.Single().Uri,
+                        Is.EqualTo(new Uri(useEndpoint ? "https://search.example.test" : "https://node.example.test:443")));
+                    Assert.That(authentication.AuthScheme, Is.EqualTo("ApiKey"));
+                    Assert.That(apiKey, Is.EqualTo("synthetic-test-key"));
                 }
             }
 
