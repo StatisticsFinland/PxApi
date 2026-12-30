@@ -36,23 +36,29 @@ namespace PxApi.Configuration
         public bool SemanticEnabled { get; } = configuration.GetValue<bool>(nameof(SemanticEnabled));
 
         /// <summary>Maximum number of semantic neighbors.</summary>
-        public int K { get; } = configuration.GetValue<int?>(nameof(K)) ?? 200;
+        public int K { get; } = configuration.GetSection("Semantic").GetValue<int?>(nameof(K)) ?? 200;
 
         /// <summary>Semantic approximate nearest-neighbor candidate count.</summary>
-        public int NumCandidates { get; } = configuration.GetValue<int?>(nameof(NumCandidates)) ?? 400;
+        public int NumCandidates { get; } = configuration.GetSection("Semantic").GetValue<int?>(nameof(NumCandidates)) ?? 400;
 
         /// <summary>Optional minimum raw vector similarity.</summary>
-        public double? Similarity { get; } = configuration.GetValue<double?>(nameof(Similarity));
+        public double? Similarity { get; } = configuration.GetSection("Semantic").GetValue<double?>(nameof(Similarity));
 
         /// <summary>Maximum pageable semantic results.</summary>
-        public int MaximumPageableResults { get; } = configuration.GetValue<int?>(nameof(MaximumPageableResults)) ?? 200;
+        public int MaximumPageableResults { get; } = configuration.GetSection("Semantic").GetValue<int?>(nameof(MaximumPageableResults)) ?? 200;
 
         /// <summary>Elasticsearch total-hit tracking limit for semantic searches.</summary>
-        public int TrackTotalHits { get; } = configuration.GetValue<int?>(nameof(TrackTotalHits)) ?? 200;
+        public int TrackTotalHits { get; } = configuration.GetSection("Semantic").GetValue<int?>(nameof(TrackTotalHits)) ?? 200;
 
         /// <summary>Validate semantic settings without contacting Elasticsearch.</summary>
         public void Validate()
         {
+            foreach (string key in new[] { nameof(K), nameof(NumCandidates), nameof(Similarity), nameof(MaximumPageableResults), nameof(TrackTotalHits) })
+            {
+                if (configuration.GetSection(key).Value is not null)
+                    throw new InvalidOperationException($"Move Search:{key} to Search:Semantic:{key}.");
+            }
+
             if (K < 1 || NumCandidates < K || NumCandidates > 10000 ||
                 MaximumPageableResults < 1 || MaximumPageableResults > K ||
                 TrackTotalHits < 1 || Similarity is < -1 or > 1 || double.IsNaN(Similarity ?? 0))

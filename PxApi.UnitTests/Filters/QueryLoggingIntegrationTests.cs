@@ -1147,11 +1147,11 @@ public class QueryLoggingIntegrationTests
         {
             ["Search:IndexPrefix"] = "test",
             ["Search:SemanticEnabled"] = semantic.ToString(),
-            ["Search:Similarity"] = semantic ? similarity : null,
-            ["Search:K"] = k.ToString(),
-            ["Search:NumCandidates"] = numCandidates.ToString(),
-            ["Search:MaximumPageableResults"] = maxResults.ToString(),
-            ["Search:TrackTotalHits"] = trackTotalHits.ToString()
+            ["Search:Semantic:Similarity"] = semantic ? similarity : null,
+            ["Search:Semantic:K"] = k.ToString(),
+            ["Search:Semantic:NumCandidates"] = numCandidates.ToString(),
+            ["Search:Semantic:MaximumPageableResults"] = maxResults.ToString(),
+            ["Search:Semantic:TrackTotalHits"] = trackTotalHits.ToString()
         };
         IConfiguration configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
         ElasticsearchClientSettings settings = new ElasticsearchClientSettings(new Uri(client.BaseAddress!, "test-elasticsearch/")).MaximumRetries(0).DisableAutomaticProxyDetection();

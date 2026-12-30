@@ -18,11 +18,11 @@ namespace PxApi.UnitTests.ConfigurationTests
             IConfiguration configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Search:SemanticEnabled"] = "true",
-                ["Search:K"] = "150",
-                ["Search:NumCandidates"] = "300",
-                ["Search:MaximumPageableResults"] = "100",
-                ["Search:TrackTotalHits"] = "100",
-                ["Search:Similarity"] = "0.30"
+                ["Search:Semantic:K"] = "150",
+                ["Search:Semantic:NumCandidates"] = "300",
+                ["Search:Semantic:MaximumPageableResults"] = "100",
+                ["Search:Semantic:TrackTotalHits"] = "100",
+                ["Search:Semantic:Similarity"] = "0.30"
             }).Build();
             SearchConfig config = new(configuration.GetSection("Search"));
             config.Validate();
@@ -34,16 +34,30 @@ namespace PxApi.UnitTests.ConfigurationTests
             Assert.That(config.Similarity, Is.EqualTo(0.30));
         }
 
-        [TestCase("Search:K", "0")]
-        [TestCase("Search:NumCandidates", "199")]
-        [TestCase("Search:MaximumPageableResults", "201")]
-        [TestCase("Search:TrackTotalHits", "0")]
-        [TestCase("Search:Similarity", "1.1")]
+        [TestCase("Search:Semantic:K", "0")]
+        [TestCase("Search:Semantic:NumCandidates", "199")]
+        [TestCase("Search:Semantic:MaximumPageableResults", "201")]
+        [TestCase("Search:Semantic:TrackTotalHits", "0")]
+        [TestCase("Search:Semantic:Similarity", "1.1")]
         public void SearchConfig_InvalidSemanticValuesAreRejected(string key, string value)
         {
             IConfiguration configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { [key] = value }).Build();
             SearchConfig config = new(configuration.GetSection("Search"));
             Assert.Throws<InvalidOperationException>(config.Validate);
+        }
+
+        [TestCase("K", "150")]
+        [TestCase("NumCandidates", "300")]
+        [TestCase("MaximumPageableResults", "100")]
+        [TestCase("TrackTotalHits", "100")]
+        [TestCase("Similarity", "0.30")]
+        public void SearchConfig_RejectsFlatSemanticValues(string key, string value)
+        {
+            IConfiguration configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { [$"Search:{key}"] = value }).Build();
+            SearchConfig config = new(configuration.GetSection("Search"));
+
+            var error = Assert.Throws<InvalidOperationException>(config.Validate);
+            Assert.That(error!.Message, Does.Contain($"Search:Semantic:{key}"));
         }
 
         [Test]

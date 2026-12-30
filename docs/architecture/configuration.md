@@ -100,15 +100,19 @@ Authentication is entirely optional. If no key is configured for a controller, t
 {
   "Search": {
     "SemanticEnabled": true,
-    "Similarity": 0.30
+    "Semantic": {
+      "Similarity": 0.30
+    }
   }
 }
 ```
 
-- `K`, `NumCandidates`, `MaximumPageableResults`, and `TrackTotalHits` default to
+- Under `Search:Semantic`, `K`, `NumCandidates`, `MaximumPageableResults`, and `TrackTotalHits` default to
   200, 400, 200, and 200. Require `1 <= MaximumPageableResults <= K <= NumCandidates <= 10000`
   and a positive `TrackTotalHits`. `Similarity` is optional, defaults to disabled,
-  and must be between -1 and 1.
+  and must be between -1 and 1. The `0.30` example is experimental.
+- Environment variables use the same structure, for example `Search__Semantic__K`.
+  Move any previously configured flat semantic settings under `Search:Semantic`.
 - `SemanticEnabled` defaults to `false`. Before enabling it, ensure each language
   index and its indexed data support semantic search for the configured databases.
   Database IDs are case-sensitive. Backend failures return `503` without lexical fallback.
