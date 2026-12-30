@@ -732,7 +732,7 @@ public class QueryLoggingIntegrationTests
             Assert.That(((SearchUnavailableException)failures.Single().Exception!).ErrorType, Is.EqualTo("test_error"));
             Assert.That(failures.Single().Message, Does.Contain("400").And.Contain("test_error"));
             Assert.That(failures.Single().Message, Does.Not.Contain("Test backend error."));
-            Assert.That(logger.Diagnostics.Where(entry => entry.Category == typeof(ElasticSearchService).FullName), Is.Empty);
+            Assert.That(logger.Diagnostics.Where(entry => entry.Category == typeof(LexicalElasticSearchService).FullName), Is.Empty);
             Assert.That(logger.Diagnostics.Count(entry => entry.Level >= LogLevel.Error), Is.EqualTo(1));
         }
     }
@@ -765,6 +765,22 @@ public class QueryLoggingIntegrationTests
             Assert.That(backendRequests, Is.EqualTo(1));
             Assert.That(logger.Diagnostics.Where(entry => entry.Level >= LogLevel.Error), Is.Empty);
         }
+    }
+
+    [TestCase("/meta/search?q=population&scope=content")]
+    [TestCase("/meta/databases/db/search?q=population&scope=all")]
+    public async Task LexicalSearch_UsesLexicalQueryForBothRoutes(string route)
+    {
+        backendStatus = 200;
+        UseLoopbackSearchBackend();
+
+        using HttpResponseMessage response = await client.GetAsync(route);
+        using JsonDocument request = JsonDocument.Parse(backendRequestBody!);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(backendRequests, Is.EqualTo(1));
+        Assert.That(request.RootElement.GetProperty("query").TryGetProperty(
+            route.Contains("/databases/") ? "bool" : "multi_match", out _), Is.True);
     }
 
     [TestCase("/meta/search?q=population%20trend&scope=semantic&page=2&pageSize=10")]
@@ -1155,7 +1171,10 @@ public class QueryLoggingIntegrationTests
         };
         IConfiguration configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
         ElasticsearchClientSettings settings = new ElasticsearchClientSettings(new Uri(client.BaseAddress!, "test-elasticsearch/")).MaximumRetries(0).DisableAutomaticProxyDetection();
-        ElasticSearchService backend = new(new ElasticsearchClient(settings), new SearchConfig(configuration.GetSection("Search")), source.Object);
+        ElasticsearchClient elasticClient = new(settings);
+        SearchConfig searchConfig = new(configuration.GetSection("Search"));
+        SearchService backend = new(new LexicalElasticSearchService(elasticClient, searchConfig),
+            new SemanticElasticSearchService(elasticClient, searchConfig, source.Object));
         search.Setup(instance => instance.SearchAsync(It.IsAny<string>(), It.IsAny<SearchTarget>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .Returns((string query, SearchTarget target, string language, int page, int pageSize, CancellationToken token) => backend.SearchAsync(query, target, language, page, pageSize, token));
         search.Setup(instance => instance.SearchDatabaseAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<SearchTarget>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))

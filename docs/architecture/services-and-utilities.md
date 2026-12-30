@@ -111,11 +111,16 @@ preserved as structured properties. This is not content-based redaction.
 Application Insights audit export is an explicit opt-in, independent of NLog
 audit-file isolation.
 
-### ISearchService / ElasticSearchService
+### Search services
 
-**Files**: `PxApi/Services/ISearchService.cs`, `PxApi/Services/Search/ElasticSearchService.cs`
+**Files**: `PxApi/Services/ISearchService.cs`, `PxApi/Services/Search/SearchService.cs`,
+`PxApi/Services/Search/LexicalElasticSearchService.cs`, `PxApi/Services/Search/SemanticElasticSearchService.cs`
 
-Abstracts search over Elasticsearch:
+`SearchService` routes requests to separate lexical and semantic services. The
+lexical service has no `ICachedDataSource` dependency; the semantic service uses
+it to filter and validate hits. The router receives both services through
+dependency injection. Both use the same Elasticsearch client.
+
 - Uses lexical `multi_match` for the existing scopes and semantic `knn` on `semantic_content` only for `scope=semantic`
 - Uses the same language index for lexical and semantic search, without an automatic lexical fallback
 - Validates and deduplicates bounded semantic hits before paging; only selected results are enriched
@@ -134,7 +139,7 @@ Abstracts search over Elasticsearch:
 - Completion separates observed totals and their exact/lower-bound/unknown
 	relation from enriched returned-page counts. Result exposures are not clicks.
 
-Registered conditionally in DI — when the `FeatureManagement:SearchController` flag is enabled, the real `ElasticSearchService` is registered together with its `ElasticsearchClient` and `SearchConfig`; otherwise a `DisabledSearchService` stub is registered so the controller can still be resolved (the `FeatureGate` filter will return 404 before any action method runs).
+Registered conditionally in DI — when the `FeatureManagement:SearchController` flag is enabled, the router and both search services are registered together with their `ElasticsearchClient` and `SearchConfig`; otherwise a `DisabledSearchService` stub is registered so the controller can still be resolved (the `FeatureGate` filter will return 404 before any action method runs).
 
 ## MVC Filters
 

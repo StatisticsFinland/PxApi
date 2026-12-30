@@ -189,6 +189,7 @@ namespace PxApi.UnitTests.ConfigurationTests
                 string cloudId = "test:" + Convert.ToBase64String(Encoding.UTF8.GetBytes("example.test$node$kibana"));
                 LoadSearchSettings(useEndpoint ? "" : cloudId, useEndpoint ? "https://search.example.test" : "", "px");
                 ServiceCollection services = new();
+                services.AddLogging();
 
                 Program.AddServices(services);
 
@@ -199,12 +200,34 @@ namespace PxApi.UnitTests.ConfigurationTests
                 using (Assert.EnterMultipleScope())
                 {
                     Assert.That(services.Single(s => s.ServiceType == typeof(ISearchService)).ImplementationType,
-                        Is.EqualTo(typeof(ElasticSearchService)));
+                        Is.EqualTo(typeof(SearchService)));
+                    Assert.That(services.Single(s => s.ServiceType == typeof(LexicalElasticSearchService)).Lifetime, Is.EqualTo(ServiceLifetime.Scoped));
+                    Assert.That(services.Single(s => s.ServiceType == typeof(SemanticElasticSearchService)).Lifetime, Is.EqualTo(ServiceLifetime.Scoped));
                     Assert.That(client.Transport.Configuration.NodePool.Nodes.Single().Uri,
                         Is.EqualTo(new Uri(useEndpoint ? "https://search.example.test" : "https://node.example.test:443")));
                     Assert.That(authentication.AuthScheme, Is.EqualTo("ApiKey"));
                     Assert.That(apiKey, Is.EqualTo("synthetic-test-key"));
                 }
+                using ServiceProvider provider = services.BuildServiceProvider();
+                using IServiceScope scope = provider.CreateScope();
+                ISearchService searchService = scope.ServiceProvider.GetRequiredService<ISearchService>();
+                Assert.That(searchService, Is.TypeOf<SearchService>());
+                Assert.ThrowsAsync<PxApi.Exceptions.SemanticSearchDisabledException>(
+                    async () => await searchService.SearchAsync("test", PxApi.Models.Search.SearchTarget.Semantic, "fi", 1, 20, CancellationToken.None));
+            }
+
+            [Test]
+            public void AddServices_LexicalSearchResolvesWithoutCachedDataSource()
+            {
+                LoadSearchSettings("", "https://search.example.test", "px");
+                ServiceCollection services = new();
+                services.AddLogging();
+                Program.AddServices(services);
+                services.Remove(services.Single(s => s.ServiceType == typeof(PxApi.Caching.ICachedDataSource)));
+
+                using ServiceProvider provider = services.BuildServiceProvider();
+                using IServiceScope scope = provider.CreateScope();
+                Assert.That(scope.ServiceProvider.GetRequiredService<LexicalElasticSearchService>(), Is.Not.Null);
             }
 
             [TestCase("", "", "px", "Exactly one of CloudId or EndpointUrl")]

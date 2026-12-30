@@ -317,7 +317,9 @@ namespace PxApi
                 ElasticsearchClient esClient = new(esSettings);
                 serviceCollection.AddSingleton(esClient);
                 serviceCollection.AddSingleton(searchConfig);
-                serviceCollection.AddScoped<ISearchService, ElasticSearchService>();
+                serviceCollection.AddScoped<LexicalElasticSearchService>();
+                serviceCollection.AddScoped<SemanticElasticSearchService>();
+                serviceCollection.AddScoped<ISearchService, SearchService>();
             }
             else
             {
