@@ -49,7 +49,7 @@ namespace PxApi.Controllers
         /// Searches across all databases for tables, dimensions, and values.
         /// </summary>
         /// <param name="q">Search query string.</param>
-        /// <param name="scope">Optional search scope: content (default), dimension, value, geo, all, or semantic. The first five scopes use lexical search; semantic uses a separately configured semantic index.</param>
+        /// <param name="scope">Optional search scope: content (default), dimension, value, geo, all, or semantic. The first five scopes use lexical search; semantic uses the same language index when enabled.</param>
         /// <param name="lang">Optional language code (ISO 639-1). Defaults to the configured default language.</param>
         /// <param name="page">Optional 1-based page number, default value is 1. Semantic searches have a configured result limit.</param>
         /// <param name="pageSize">Optional number of items per page (1-100), default value is 20.</param>
@@ -137,11 +137,11 @@ namespace PxApi.Controllers
                     observation?.Reject(LoggerConsts.Query.ErrorCode.InvalidPaging);
                     return BadRequest(ex.Message);
                 }
-                catch (SemanticSearchNotConfiguredException ex)
+                catch (SemanticSearchDisabledException ex)
                 {
                     observation?.Reject(LoggerConsts.Query.ErrorCode.SearchUnavailable);
-                    logger.LogWarning(ex, "Semantic search is not configured for this request.");
-                    return StatusCode(StatusCodes.Status503ServiceUnavailable, "Semantic search is not available for the requested language or database.");
+                    logger.LogWarning(ex, "Semantic search is disabled.");
+                    return StatusCode(StatusCodes.Status503ServiceUnavailable, "Semantic search is disabled.");
                 }
                 catch (SearchUnavailableException ex)
                 {
@@ -163,7 +163,7 @@ namespace PxApi.Controllers
         /// </summary>
         /// <param name="database">Unique identifier of the database.</param>
         /// <param name="q">Search query string.</param>
-        /// <param name="scope">Optional search scope: content (default), dimension, value, geo, all, or semantic. The first five scopes use lexical search; semantic uses a separately configured semantic index.</param>
+        /// <param name="scope">Optional search scope: content (default), dimension, value, geo, all, or semantic. The first five scopes use lexical search; semantic uses the same language index when enabled.</param>
         /// <param name="lang">Optional language code (ISO 639-1). Defaults to the configured default language.</param>
         /// <param name="page">Optional 1-based page number, default value is 1. Semantic searches have a configured result limit.</param>
         /// <param name="pageSize">Optional number of items per page (1-100), default value is 20.</param>
@@ -265,11 +265,11 @@ namespace PxApi.Controllers
                     observation?.Reject(LoggerConsts.Query.ErrorCode.InvalidPaging);
                     return BadRequest(ex.Message);
                 }
-                catch (SemanticSearchNotConfiguredException ex)
+                catch (SemanticSearchDisabledException ex)
                 {
                     observation?.Reject(LoggerConsts.Query.ErrorCode.SearchUnavailable);
-                    logger.LogWarning(ex, "Semantic search is not configured for this request.");
-                    return StatusCode(StatusCodes.Status503ServiceUnavailable, "Semantic search is not available for the requested language or database.");
+                    logger.LogWarning(ex, "Semantic search is disabled.");
+                    return StatusCode(StatusCodes.Status503ServiceUnavailable, "Semantic search is disabled.");
                 }
                 catch (SearchUnavailableException ex)
                 {

@@ -32,8 +32,8 @@ namespace PxApi.Configuration
         /// </summary>
         public string? ProxyAddress { get; } = configuration.GetValue<string>(nameof(ProxyAddress));
 
-        /// <summary>Semantic index aliases, keyed by language and database.</summary>
-        public IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> SemanticIndices { get; } = ReadSemanticIndices(configuration);
+        /// <summary>Whether semantic search is enabled on the existing language indices.</summary>
+        public bool SemanticEnabled { get; } = configuration.GetValue<bool>(nameof(SemanticEnabled));
 
         /// <summary>Maximum number of semantic neighbors.</summary>
         public int K { get; } = configuration.GetValue<int?>(nameof(K)) ?? 200;
@@ -59,26 +59,6 @@ namespace PxApi.Configuration
             {
                 throw new InvalidOperationException("Invalid semantic search configuration: require 1 <= MaximumPageableResults <= K <= NumCandidates <= 10000, a positive TrackTotalHits, and cosine Similarity between -1 and 1.");
             }
-        }
-
-        private static IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> ReadSemanticIndices(IConfigurationSection configuration)
-        {
-            Dictionary<string, IReadOnlyDictionary<string, string>> indices = new(StringComparer.OrdinalIgnoreCase);
-            foreach (IConfigurationSection language in configuration.GetSection(nameof(SemanticIndices)).GetChildren())
-            {
-                Dictionary<string, string> databases = new(StringComparer.OrdinalIgnoreCase);
-                foreach (IConfigurationSection database in language.GetChildren())
-                {
-                    string? index = database.Value;
-                    if (string.IsNullOrWhiteSpace(index) || index.Any(c => char.IsWhiteSpace(c) || c is ',' or '*' or '?'))
-                        throw new InvalidOperationException("Each Search:SemanticIndices entry must name one index or alias.");
-                    databases.Add(database.Key, index);
-                }
-                if (databases.Count == 0)
-                    throw new InvalidOperationException("Each configured semantic language must contain at least one database index.");
-                indices.Add(language.Key, databases);
-            }
-            return indices;
         }
     }
 }

@@ -788,7 +788,7 @@ public class QueryLoggingIntegrationTests
             Assert.That(knn.GetProperty("num_candidates").GetInt32(), Is.EqualTo(400));
             Assert.That(knn.GetProperty("similarity").GetSingle(), Is.EqualTo(0.3f));
             Assert.That(knn.GetProperty("query_vector_builder").GetProperty("text_embedding").GetProperty("model_text").GetString(), Is.EqualTo("population trend"));
-            Assert.That(backendRequestPath, Does.Contain("semantic-fi"));
+            Assert.That(backendRequestPath, Does.Contain("test-fi"));
             JsonElement filter = knn.GetProperty("filter").GetProperty("bool").GetProperty("should");
             JsonElement term = filter.ValueKind == JsonValueKind.Array ? filter[0] : filter;
             Assert.That(term.GetProperty("term").GetProperty("database").GetProperty("value").GetString(), Is.EqualTo("db"));
@@ -902,23 +902,22 @@ public class QueryLoggingIntegrationTests
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
     }
 
-    [TestCase("/meta/search?q=test&scope=semantic&lang=sv")]
-    [TestCase("/meta/databases/other/search?q=test&scope=semantic&lang=fi")]
-    public async Task SemanticSearch_UnconfiguredLanguageOrDatabaseReturnsExplicitUnavailable(string route)
+    [TestCase("/meta/search?q=test&scope=semantic")]
+    [TestCase("/meta/databases/db/search?q=test&scope=semantic")]
+    public async Task SemanticSearch_WhenDisabledReturnsUnavailableWithoutCallingBackend(string route)
     {
-        source.Setup(s => s.GetDataBaseReference("other")).Returns(DataBaseRef.Create("other"));
-        UseLoopbackSearchBackend(semantic: true);
+        UseLoopbackSearchBackend();
         using HttpResponseMessage response = await client.GetAsync(route);
         string body = await response.Content.ReadAsStringAsync();
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
-        Assert.That(body, Does.Contain("Semantic search is not available"));
+        Assert.That(body, Does.Contain("Semantic search is disabled"));
         Assert.That(backendRequests, Is.Zero);
     }
 
     [Test]
-    public async Task SemanticSearch_GlobalRequestDoesNotSilentlyOmitUnconfiguredDatabase()
+    public async Task SemanticSearch_GlobalRequestWithoutDatabasesReturnsUnavailable()
     {
-        source.Setup(s => s.GetAllDataBaseReferences()).Returns([DataBaseRef.Create("db"), DataBaseRef.Create("other")]);
+        source.Setup(s => s.GetAllDataBaseReferences()).Returns([]);
         UseLoopbackSearchBackend(semantic: true);
         using HttpResponseMessage response = await client.GetAsync("/meta/search?q=test&scope=semantic");
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
@@ -930,7 +929,7 @@ public class QueryLoggingIntegrationTests
     {
         backendStatus = 200;
         source.Setup(s => s.GetAllDataBaseReferences()).Returns([DataBaseRef.Create("db"), DataBaseRef.Create("other")]);
-        UseLoopbackSearchBackend(semantic: true, otherIndex: "semantic-fi");
+        UseLoopbackSearchBackend(semantic: true);
         using HttpResponseMessage response = await client.GetAsync("/meta/search?q=test&scope=semantic");
         await response.Content.ReadAsByteArrayAsync();
         using JsonDocument request = JsonDocument.Parse(backendRequestBody!);
@@ -940,14 +939,27 @@ public class QueryLoggingIntegrationTests
         Assert.That(databases, Is.EquivalentTo(new[] { "db", "other" }));
     }
 
-    [Test]
-    public async Task SemanticSearch_GlobalRequestWithDifferentIndicesReturnsUnavailable()
+    [TestCase("/meta/search?q=test&scope=semantic&lang=sv", "test-sv")]
+    [TestCase("/meta/databases/other/search?q=test&scope=semantic&lang=fi", "test-fi")]
+    public async Task SemanticSearch_UsesLanguageIndexForConfiguredDatabase(string route, string index)
     {
-        source.Setup(s => s.GetAllDataBaseReferences()).Returns([DataBaseRef.Create("db"), DataBaseRef.Create("other")]);
-        UseLoopbackSearchBackend(semantic: true, otherIndex: "other-fi");
+        source.Setup(s => s.GetDataBaseReference("other")).Returns(DataBaseRef.Create("other"));
+        backendStatus = 200;
+        UseLoopbackSearchBackend(semantic: true);
+        using HttpResponseMessage response = await client.GetAsync(route);
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(backendRequestPath, Does.Contain(index));
+    }
+
+    [Test]
+    public async Task SemanticSearch_BackendErrorDoesNotFallBackToLexical()
+    {
+        UseLoopbackSearchBackend(semantic: true);
         using HttpResponseMessage response = await client.GetAsync("/meta/search?q=test&scope=semantic");
+        using JsonDocument request = JsonDocument.Parse(backendRequestBody!);
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
-        Assert.That(backendRequests, Is.Zero);
+        Assert.That(backendRequests, Is.EqualTo(1));
+        Assert.That(request.RootElement.GetProperty("query").TryGetProperty("knn", out _), Is.True);
     }
 
     [Test]
@@ -1025,15 +1037,16 @@ public class QueryLoggingIntegrationTests
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
     }
 
-    [TestCase("content", "title")]
-    [TestCase("dimension", "classificatory_variable_names")]
-    [TestCase("value", "classificatory_variable_values")]
-    [TestCase("geo", "geo_variable_values")]
-    [TestCase("all", "geo_variable_values")]
-    public async Task ExistingScopes_RemainLexical(string scope, string expectedField)
+    [TestCase("content", "title", false)]
+    [TestCase("content", "title", true)]
+    [TestCase("dimension", "classificatory_variable_names", true)]
+    [TestCase("value", "classificatory_variable_values", true)]
+    [TestCase("geo", "geo_variable_values", true)]
+    [TestCase("all", "geo_variable_values", true)]
+    public async Task ExistingScopes_RemainLexical(string scope, string expectedField, bool semanticEnabled)
     {
         backendStatus = 200;
-        UseLoopbackSearchBackend(semantic: true);
+        UseLoopbackSearchBackend(semantic: semanticEnabled);
 
         using HttpResponseMessage response = await client.GetAsync($"/meta/search?q=term&scope={scope}");
         await response.Content.ReadAsByteArrayAsync();
@@ -1054,7 +1067,7 @@ public class QueryLoggingIntegrationTests
     }
 
     [Test]
-    public async Task DefaultScope_UsesLexicalContentEvenWhenSemanticIndexIsConfigured()
+    public async Task DefaultScope_UsesLexicalContentEvenWhenSemanticSearchIsEnabled()
     {
         backendStatus = 200;
         UseLoopbackSearchBackend(semantic: true);
@@ -1127,20 +1140,19 @@ public class QueryLoggingIntegrationTests
         }
     }
 
-    private void UseLoopbackSearchBackend(bool semantic = false, string? similarity = "0.30", int k = 200, int numCandidates = 400, int maxResults = 200, int trackTotalHits = 200, string? otherIndex = null)
+    private void UseLoopbackSearchBackend(bool semantic = false, string? similarity = "0.30", int k = 200, int numCandidates = 400, int maxResults = 200, int trackTotalHits = 200)
     {
         application.Configuration["FeatureManagement:SearchController"] = "true";
         Dictionary<string, string?> values = new()
         {
             ["Search:IndexPrefix"] = "test",
+            ["Search:SemanticEnabled"] = semantic.ToString(),
             ["Search:Similarity"] = semantic ? similarity : null,
             ["Search:K"] = k.ToString(),
             ["Search:NumCandidates"] = numCandidates.ToString(),
             ["Search:MaximumPageableResults"] = maxResults.ToString(),
             ["Search:TrackTotalHits"] = trackTotalHits.ToString()
         };
-        if (semantic) values["Search:SemanticIndices:fi:db"] = "semantic-fi";
-        if (otherIndex is not null) values["Search:SemanticIndices:fi:other"] = otherIndex;
         IConfiguration configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
         ElasticsearchClientSettings settings = new ElasticsearchClientSettings(new Uri(client.BaseAddress!, "test-elasticsearch/")).MaximumRetries(0).DisableAutomaticProxyDetection();
         ElasticSearchService backend = new(new ElasticsearchClient(settings), new SearchConfig(configuration.GetSection("Search")), source.Object);

@@ -25,6 +25,6 @@ namespace PxApi.Exceptions
         }
     }
 
-    internal sealed class SemanticSearchNotConfiguredException()
-        : SearchUnavailableException("Semantic search is not configured for the requested language or database.");
+    internal sealed class SemanticSearchDisabledException()
+        : SearchUnavailableException("Semantic search is disabled.");
 }

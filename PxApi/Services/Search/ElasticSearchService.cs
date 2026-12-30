@@ -109,29 +109,18 @@ namespace PxApi.Services.Search
         private async Task<SearchHitResponse> SearchCoreAsync(string? databaseId, string query, SearchTarget target, string lang, int page, int pageSize, CancellationToken ct)
         {
             bool semantic = target == SearchTarget.Semantic;
+            if (semantic && !searchConfig.SemanticEnabled)
+                throw new SemanticSearchDisabledException();
             if (semantic && SearchPagination.Offset(page, pageSize) >= searchConfig.MaximumPageableResults)
                 throw new ArgumentOutOfRangeException(nameof(page), $"Semantic search supports paging through the first {searchConfig.MaximumPageableResults} results.");
             string[] databases = semantic
                 ? databaseId is null ? [.. cachedDataSource.GetAllDataBaseReferences().Select(db => db.Id)] : [databaseId]
                 : [];
-            string index = semantic ? GetSemanticIndexName(lang, databases) : GetIndexName(lang);
+            if (semantic && databases.Length == 0)
+                throw new SearchUnavailableException("Semantic search requires at least one configured database.");
+            string index = GetIndexName(lang);
             SearchRequestDescriptor<ElasticsearchDocument> descriptor = BuildSearchRequest(databaseId, query, target, index, page, pageSize, semantic, databases);
             return await ExecuteSearchAsync(descriptor, query, target, lang, page, pageSize, semantic, ct);
-        }
-
-        private string GetSemanticIndexName(string lang, IReadOnlyCollection<string> databases)
-        {
-            if (databases.Count == 0 || !searchConfig.SemanticIndices.TryGetValue(lang, out IReadOnlyDictionary<string, string>? indices))
-                throw new SemanticSearchNotConfiguredException();
-            string? index = null;
-            foreach (string database in databases)
-            {
-                if (!indices.TryGetValue(database, out string? configured) ||
-                    (index is not null && !string.Equals(index, configured, StringComparison.Ordinal)))
-                    throw new SemanticSearchNotConfiguredException();
-                index = configured;
-            }
-            return index!;
         }
 
         private SearchRequestDescriptor<ElasticsearchDocument> BuildSearchRequest(

@@ -17,7 +17,7 @@ namespace PxApi.UnitTests.ConfigurationTests
         {
             IConfiguration configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["Search:SemanticIndices:fi:StatFin"] = "px-api-fi",
+                ["Search:SemanticEnabled"] = "true",
                 ["Search:K"] = "150",
                 ["Search:NumCandidates"] = "300",
                 ["Search:MaximumPageableResults"] = "100",
@@ -26,7 +26,7 @@ namespace PxApi.UnitTests.ConfigurationTests
             }).Build();
             SearchConfig config = new(configuration.GetSection("Search"));
             config.Validate();
-            Assert.That(config.SemanticIndices["fi"]["StatFin"], Is.EqualTo("px-api-fi"));
+            Assert.That(config.SemanticEnabled, Is.True);
             Assert.That(config.K, Is.EqualTo(150));
             Assert.That(config.NumCandidates, Is.EqualTo(300));
             Assert.That(config.MaximumPageableResults, Is.EqualTo(100));
@@ -47,23 +47,13 @@ namespace PxApi.UnitTests.ConfigurationTests
         }
 
         [Test]
-        public void SearchConfig_DefaultsToNoSemanticIndexOrSimilarity()
+        public void SearchConfig_DefaultsToDisabledSemanticSearchAndNoSimilarity()
         {
             IConfiguration configuration = new ConfigurationBuilder().Build();
             SearchConfig config = new(configuration.GetSection("Search"));
             config.Validate();
-            Assert.That(config.SemanticIndices, Is.Empty);
+            Assert.That(config.SemanticEnabled, Is.False);
             Assert.That(config.Similarity, Is.Null);
-        }
-
-        [Test]
-        public void SearchConfig_RejectsAmbiguousSemanticIndex()
-        {
-            IConfiguration configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["Search:SemanticIndices:fi:StatFin"] = "px-*"
-            }).Build();
-            Assert.Throws<InvalidOperationException>(() => new SearchConfig(configuration.GetSection("Search")));
         }
 
         [Test]

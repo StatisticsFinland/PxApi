@@ -117,7 +117,7 @@ audit-file isolation.
 
 Abstracts search over Elasticsearch:
 - Uses lexical `multi_match` for the existing scopes and semantic `knn` on `semantic_content` only for `scope=semantic`
-- Selects semantic indices by configured language and database, without an automatic lexical fallback
+- Uses the same language index for lexical and semantic search, without an automatic lexical fallback
 - Validates and deduplicates bounded semantic hits before paging; only selected results are enriched
 - Supports optional database-scoped filtering
 - Requests highlights from Elasticsearch

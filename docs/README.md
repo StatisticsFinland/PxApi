@@ -164,8 +164,9 @@ beyond the configured boundary returns `400`. `totalItems` counts the validated
 bounded set, not all relevant documents. Independent requests can return different
 counts or rankings. The semantic embedding omits classification and geographic
 values; use the corresponding lexical scopes for those searches. A semantic
-request returns `503` when no semantic index is configured for its language and
-database, or when the index is unavailable.
+request returns `503` when semantic search is disabled or the backend is unavailable.
+Semantic search uses the same language index as lexical search; its index must
+contain compatible semantic fields for the requested data.
 
 The existing lexical query searches text fields, not Elasticsearch `_id`;
 exact or partial table-ID discovery is not guaranteed by the current index

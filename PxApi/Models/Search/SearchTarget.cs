@@ -34,7 +34,7 @@ namespace PxApi.Models.Search
         All,
 
         /// <summary>
-        /// Search the configured semantic index.
+        /// Search the existing language index semantically.
         /// </summary>
         Semantic
     }
