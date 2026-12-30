@@ -49,9 +49,9 @@ namespace PxApi.Controllers
         /// Searches across all databases for tables, dimensions, and values.
         /// </summary>
         /// <param name="q">Search query string.</param>
-        /// <param name="scope">Optional search scope: content (default), dimension, value, geo, all, or semantic. The first five scopes use lexical search; semantic uses the same language index when enabled.</param>
+        /// <param name="scope">Optional search scope: content (default), dimension, value, geo, or all.</param>
         /// <param name="lang">Optional language code (ISO 639-1). Defaults to the configured default language.</param>
-        /// <param name="page">Optional 1-based page number, default value is 1. Semantic searches have a configured result limit.</param>
+        /// <param name="page">Optional 1-based page number, default value is 1.</param>
         /// <param name="pageSize">Optional number of items per page (1-100), default value is 20.</param>
         /// <param name="ct">Cancellation token bound to the client request lifetime.</param>
         /// <returns>Search results with paging information.</returns>
@@ -163,9 +163,9 @@ namespace PxApi.Controllers
         /// </summary>
         /// <param name="database">Unique identifier of the database.</param>
         /// <param name="q">Search query string.</param>
-        /// <param name="scope">Optional search scope: content (default), dimension, value, geo, all, or semantic. The first five scopes use lexical search; semantic uses the same language index when enabled.</param>
+        /// <param name="scope">Optional search scope: content (default), dimension, value, geo, or all.</param>
         /// <param name="lang">Optional language code (ISO 639-1). Defaults to the configured default language.</param>
-        /// <param name="page">Optional 1-based page number, default value is 1. Semantic searches have a configured result limit.</param>
+        /// <param name="page">Optional 1-based page number, default value is 1.</param>
         /// <param name="pageSize">Optional number of items per page (1-100), default value is 20.</param>
         /// <param name="ct">Cancellation token bound to the client request lifetime.</param>
         /// <returns>Search results scoped to the database with paging information.</returns>
@@ -173,6 +173,7 @@ namespace PxApi.Controllers
         /// <response code="400">Invalid or missing query parameters.</response>
         /// <response code="404">Database not found.</response>
         /// <response code="500">A matched table contains broken metadata.</response>
+        /// <response code="503">Search backend is unavailable.</response>
         [HttpGet("databases/{database}/search")]
         [OperationId("searchDatabase")]
         [Produces("application/json")]

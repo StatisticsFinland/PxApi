@@ -221,6 +221,7 @@ namespace PxApi
 
                 // Add schema filter for Filter types to document the custom JSON structure
                 c.SchemaFilter<FilterSchemaFilter>();
+                c.SchemaFilter<SearchTargetSchemaFilter>();
 
                 // Add document filter to enhance DataController POST endpoint documentation with request body examples
                 c.DocumentFilter<DataControllerPostEndpointDocumentFilter>();
@@ -251,6 +252,7 @@ namespace PxApi
 
                 // Attribute-based operationId assignment
                 c.OperationFilter<OperationIdOperationFilter>();
+                c.OperationFilter<SearchScopeOperationFilter>();
             });
 
             // Configure MemoryCache with global cache size limit

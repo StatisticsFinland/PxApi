@@ -168,6 +168,7 @@ values; use the corresponding lexical scopes for those searches. A semantic
 request returns `503` when semantic search is disabled or the backend is unavailable.
 Semantic search uses the same language index as lexical search; its index must
 contain compatible semantic fields for the requested data.
+OpenAPI describes semantic search only when it is enabled in the current configuration.
 
 The existing lexical query searches text fields, not Elasticsearch `_id`;
 exact or partial table-ID discovery is not guaranteed by the current index
