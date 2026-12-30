@@ -12,7 +12,11 @@ namespace PxApi.Services.Search
 {
     /// <summary>Elasticsearch-backed semantic search with PxApi table validation.</summary>
     [ExcludeFromCodeCoverage(Justification = "SDK-dependent members are tested indirectly.")]
-    public class SemanticElasticSearchService(ElasticsearchClient client, SearchConfig searchConfig, ICachedDataSource cachedDataSource)
+    public class SemanticElasticSearchService(
+        ElasticsearchClient client,
+        SearchConfig searchConfig,
+        ICachedDataSource cachedDataSource,
+        ILogger<SemanticElasticSearchService> logger)
     {
         private static readonly string[] SourceFields = [ElasticSearchHelpers.FieldDatabase];
 
@@ -73,15 +77,22 @@ namespace PxApi.Services.Search
 
             List<SearchHit> canonical = [];
             HashSet<(string Database, string Table)> seen = [];
+            int missingTables = 0;
             foreach (SearchHit hit in results)
             {
                 DataBaseRef db = cachedDataSource.GetDataBaseReference(hit.Database.Id)
                     ?? throw new InvalidOperationException("Search hit references an unknown database.");
-                PxFileRef file = await cachedDataSource.GetFileReferenceCachedAsync(hit.TableId, db, ct)
-                    ?? throw new InvalidOperationException("Search hit references an unknown table.");
-                if (seen.Add((db.Id, file.Id)))
+                PxFileRef? file = await cachedDataSource.GetFileReferenceCachedAsync(hit.TableId, db, ct);
+                if (file is not PxFileRef resolvedFile)
+                {
+                    missingTables++;
+                    continue;
+                }
+                if (seen.Add((db.Id, resolvedFile.Id)))
                     canonical.Add(hit);
             }
+            if (missingTables > 0)
+                logger.LogWarning("Skipped {MissingTableCount} semantic search hits referencing missing tables.", missingTables);
 
             long offset = SearchPagination.Offset(page, pageSize);
             results = offset >= canonical.Count ? [] : canonical.Skip((int)offset).Take(pageSize).ToList();

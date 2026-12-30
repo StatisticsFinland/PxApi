@@ -989,12 +989,76 @@ public class QueryLoggingIntegrationTests
     }
 
     [Test]
-    public async Task SemanticSearch_UnknownTableDoesNotAdvertiseExactCount()
+    public async Task SemanticSearch_OnlyMissingTablesReturnsEmptyResults()
     {
         backendStatus = 200;
         backendHits = JsonSerializer.Deserialize<JsonElement>("""[{"_index":"test","_id":"missing","_score":1,"_source":{"database":"db"}}]""");
         UseLoopbackSearchBackend(semantic: true);
         using HttpResponseMessage response = await client.GetAsync("/meta/search?q=population%20trend&scope=semantic");
+        using JsonDocument body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(body.RootElement.GetProperty("pagingInfo").GetProperty("totalItems").GetInt32(), Is.Zero);
+        Assert.That(body.RootElement.GetProperty("results").GetArrayLength(), Is.Zero);
+        Assert.That(logger.Diagnostics.Count(entry => entry.Level == LogLevel.Warning &&
+            entry.Category == typeof(SemanticElasticSearchService).FullName), Is.EqualTo(1));
+        source.Verify(s => s.GetMetadataCachedAsync(It.IsAny<PxFileRef>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [TestCase("/meta/search")]
+    [TestCase("/meta/databases/db/search")]
+    public async Task SemanticSearch_SkipsMissingTablesBeforeDeduplicationAndPaging(string route)
+    {
+        DataBaseRef database = DataBaseRef.Create("db");
+        PxFileRef table2 = PxFileRef.ValidateAndCreate("table2", database);
+        source.Setup(s => s.GetFileReferenceCachedAsync("table2", database, It.IsAny<CancellationToken>())).ReturnsAsync(table2);
+        source.Setup(s => s.GetMetadataCachedAsync(table2, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(TestMockMetaBuilder.GetMockMetadata(tableId: "table2"));
+        backendStatus = 200;
+        backendHits = JsonSerializer.Deserialize<JsonElement>("""[{"_index":"test","_id":"missing1","_score":6,"_source":{"database":"db"}},{"_index":"test","_id":"table","_score":5,"_source":{"database":"db"}},{"_index":"test","_id":"missing2","_score":4,"_source":{"database":"db"}},{"_index":"test","_id":"table2","_score":3,"_source":{"database":"db"}},{"_index":"test","_id":"table","_score":2,"_source":{"database":"db"}},{"_index":"test","_id":"missing3","_score":1,"_source":{"database":"db"}}]""");
+        UseLoopbackSearchBackend(semantic: true);
+
+        using HttpResponseMessage response = await client.GetAsync($"{route}?q=population&scope=semantic&page=2&pageSize=1");
+        using JsonDocument body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(body.RootElement.GetProperty("pagingInfo").GetProperty("totalItems").GetInt32(), Is.EqualTo(2));
+        JsonElement results = body.RootElement.GetProperty("results");
+        Assert.That(results.GetArrayLength(), Is.EqualTo(1));
+        Assert.That(results[0].GetProperty("table").GetProperty("tableId").GetString(), Is.EqualTo("table2"));
+        Assert.That(logger.Diagnostics.Count(entry => entry.Level == LogLevel.Warning &&
+            entry.Category == typeof(SemanticElasticSearchService).FullName), Is.EqualTo(1));
+        source.Verify(s => s.GetMetadataCachedAsync(It.IsAny<PxFileRef>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Test]
+    public async Task SemanticSearch_BrokenTableStillReturnsInternalServerError()
+    {
+        DataBaseRef database = DataBaseRef.Create("db");
+        PxFileRef file = PxFileRef.ValidateAndCreate("table", database);
+        source.Setup(s => s.GetMetadataCachedAsync(file, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("Broken metadata"));
+        backendStatus = 200;
+        backendHits = JsonSerializer.Deserialize<JsonElement>("""[{"_index":"test","_id":"missing","_score":2,"_source":{"database":"db"}},{"_index":"test","_id":"table","_score":1,"_source":{"database":"db"}}]""");
+        UseLoopbackSearchBackend(semantic: true);
+
+        using HttpResponseMessage response = await client.GetAsync("/meta/search?q=population&scope=semantic");
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.InternalServerError));
+        source.Verify(s => s.GetMetadataCachedAsync(file, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Test]
+    public async Task SemanticSearch_TableLookupFailureStillReturnsInternalServerError()
+    {
+        DataBaseRef database = DataBaseRef.Create("db");
+        source.Setup(s => s.GetFileReferenceCachedAsync("table", database, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new IOException("Table lookup failed"));
+        backendStatus = 200;
+        backendHits = JsonSerializer.Deserialize<JsonElement>("""[{"_index":"test","_id":"table","_score":1,"_source":{"database":"db"}}]""");
+        UseLoopbackSearchBackend(semantic: true);
+
+        using HttpResponseMessage response = await client.GetAsync("/meta/search?q=population&scope=semantic");
+
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.InternalServerError));
     }
 
@@ -1174,7 +1238,8 @@ public class QueryLoggingIntegrationTests
         ElasticsearchClient elasticClient = new(settings);
         SearchConfig searchConfig = new(configuration.GetSection("Search"));
         SearchService backend = new(new LexicalElasticSearchService(elasticClient, searchConfig),
-            new SemanticElasticSearchService(elasticClient, searchConfig, source.Object));
+            new SemanticElasticSearchService(elasticClient, searchConfig, source.Object,
+                application.Services.GetRequiredService<ILogger<SemanticElasticSearchService>>()));
         search.Setup(instance => instance.SearchAsync(It.IsAny<string>(), It.IsAny<SearchTarget>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .Returns((string query, SearchTarget target, string language, int page, int pageSize, CancellationToken token) => backend.SearchAsync(query, target, language, page, pageSize, token));
         search.Setup(instance => instance.SearchDatabaseAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<SearchTarget>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))

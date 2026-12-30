@@ -123,7 +123,7 @@ dependency injection. Both use the same Elasticsearch client.
 
 - Uses lexical `multi_match` for the existing scopes and semantic `knn` on `semantic_content` only for `scope=semantic`
 - Uses the same language index for lexical and semantic search, without an automatic lexical fallback
-- Validates and deduplicates bounded semantic hits before paging; only selected results are enriched
+- Validates and deduplicates bounded semantic hits before paging, logging and skipping missing tables; only selected results are enriched
 - Supports optional database-scoped filtering
 - Requests highlights from Elasticsearch
 - Maps hits into internal `SearchHit` / `SearchResultItem` models

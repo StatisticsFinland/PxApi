@@ -159,7 +159,8 @@ Query parameters:
 - `pageSize` (optional, 1-100, default `20`): Items per page.
 
 Semantic searches retrieve a configured bounded ranking, validate and deduplicate
-table identities, then paginate and enrich only the requested page. A page starting
+table identities, skip missing tables, then paginate and enrich only the requested
+page. Broken metadata on that page returns `500`. A page starting
 beyond the configured boundary returns `400`. `totalItems` counts the validated
 bounded set, not all relevant documents. Independent requests can return different
 counts or rankings. The semantic embedding omits classification and geographic
