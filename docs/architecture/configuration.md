@@ -115,7 +115,10 @@ Authentication is entirely optional. If no key is configured for a controller, t
   Move any previously configured flat semantic settings under `Search:Semantic`.
 - `SemanticEnabled` defaults to `false`. Before enabling it, ensure each language
   index and its indexed data support semantic search for the configured databases.
-  Database IDs are case-sensitive. Backend failures return `503` without lexical fallback.
+  PxApi resolves database IDs case-insensitively, but the semantic search filter
+  uses the configured ID's exact casing against the indexed `database` keyword.
+  Preserve that casing when indexing. Backend failures return `503` without
+  lexical fallback.
 
 ## OpenAPI
 
