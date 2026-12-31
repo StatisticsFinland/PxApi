@@ -24,4 +24,7 @@ namespace PxApi.Exceptions
         {
         }
     }
+
+    internal sealed class SemanticSearchDisabledException()
+        : SearchUnavailableException("Semantic search is disabled.");
 }

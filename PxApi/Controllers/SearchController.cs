@@ -49,7 +49,7 @@ namespace PxApi.Controllers
         /// Searches across all databases for tables, dimensions, and values.
         /// </summary>
         /// <param name="q">Search query string.</param>
-        /// <param name="scope">Optional search scope (case-insensitive). Accepted values: content (default, searches title/source/note/content variable/used-for), dimension (classificatory variable names), value (classificatory variable values), geo (geographic variable values), all (all fields combined). Returns 400 if the value is provided but not recognized.</param>
+        /// <param name="scope">Optional search scope. Available values depend on the current configuration.</param>
         /// <param name="lang">Optional language code (ISO 639-1). Defaults to the configured default language.</param>
         /// <param name="page">Optional 1-based page number, default value is 1.</param>
         /// <param name="pageSize">Optional number of items per page (1-100), default value is 20.</param>
@@ -57,7 +57,7 @@ namespace PxApi.Controllers
         /// <returns>Search results with paging information.</returns>
         /// <response code="200">Returns matching search results.</response>
         /// <response code="400">Invalid or missing query parameters.</response>
-        /// <response code="500">A matched table contains broken metadata.</response>
+        /// <response code="500">Matched table metadata could not be loaded.</response>
         /// <response code="503">Search backend is unavailable.</response>
         [HttpGet("search")]
         [OperationId("searchGlobal")]
@@ -125,12 +125,23 @@ namespace PxApi.Controllers
 
                 try
                 {
-                    // Elasticsearch multi_match treats the query as literal text (no query DSL parsing),
-                    // so user input is safe from injection. Length is validated above.
+                    // The Elasticsearch queries treat user input as text rather than Query DSL.
+                    // Length is validated above.
                     SearchHitResponse response = await searchService.SearchAsync(sanitizedQuery, target, actualLang, page, pageSize, ct);
                     SearchResponse enrichedResponse = await BuildSearchResponseAsync(response, actualLang, ct);
                     ObserveResults(observation, response, enrichedResponse);
                     return Ok(enrichedResponse);
+                }
+                catch (ArgumentOutOfRangeException ex) when (ex.ParamName == "page")
+                {
+                    observation?.Reject(LoggerConsts.Query.ErrorCode.InvalidPaging);
+                    return BadRequest(ex.Message);
+                }
+                catch (SemanticSearchDisabledException ex)
+                {
+                    observation?.Reject(LoggerConsts.Query.ErrorCode.SearchUnavailable);
+                    logger.LogWarning(ex, "Semantic search is disabled.");
+                    return StatusCode(StatusCodes.Status503ServiceUnavailable, "Semantic search is disabled.");
                 }
                 catch (SearchUnavailableException ex)
                 {
@@ -152,7 +163,7 @@ namespace PxApi.Controllers
         /// </summary>
         /// <param name="database">Unique identifier of the database.</param>
         /// <param name="q">Search query string.</param>
-        /// <param name="scope">Optional search scope (case-insensitive). Accepted values: content (default, searches title/source/note/content variable/used-for), dimension (classificatory variable names), value (classificatory variable values), geo (geographic variable values), all (all fields combined). Returns 400 if the value is provided but not recognized.</param>
+        /// <param name="scope">Optional search scope. Available values depend on the current configuration.</param>
         /// <param name="lang">Optional language code (ISO 639-1). Defaults to the configured default language.</param>
         /// <param name="page">Optional 1-based page number, default value is 1.</param>
         /// <param name="pageSize">Optional number of items per page (1-100), default value is 20.</param>
@@ -161,7 +172,8 @@ namespace PxApi.Controllers
         /// <response code="200">Returns matching search results.</response>
         /// <response code="400">Invalid or missing query parameters.</response>
         /// <response code="404">Database not found.</response>
-        /// <response code="500">A matched table contains broken metadata.</response>
+        /// <response code="500">Matched table metadata could not be loaded.</response>
+        /// <response code="503">Search backend is unavailable.</response>
         [HttpGet("databases/{database}/search")]
         [OperationId("searchDatabase")]
         [Produces("application/json")]
@@ -242,12 +254,23 @@ namespace PxApi.Controllers
 
                 try
                 {
-                    // Elasticsearch multi_match treats the query as literal text (no query DSL parsing),
-                    // so user input is safe from injection. Length is validated above.
+                    // The Elasticsearch queries treat user input as text rather than Query DSL.
+                    // Length is validated above.
                     SearchHitResponse response = await searchService.SearchDatabaseAsync(dbRef.Value.Id, sanitizedQuery, target, actualLang, page, pageSize, ct);
                     SearchResponse enrichedResponse = await BuildSearchResponseAsync(response, actualLang, ct);
                     ObserveResults(observation, response, enrichedResponse);
                     return Ok(enrichedResponse);
+                }
+                catch (ArgumentOutOfRangeException ex) when (ex.ParamName == "page")
+                {
+                    observation?.Reject(LoggerConsts.Query.ErrorCode.InvalidPaging);
+                    return BadRequest(ex.Message);
+                }
+                catch (SemanticSearchDisabledException ex)
+                {
+                    observation?.Reject(LoggerConsts.Query.ErrorCode.SearchUnavailable);
+                    logger.LogWarning(ex, "Semantic search is disabled.");
+                    return StatusCode(StatusCodes.Status503ServiceUnavailable, "Semantic search is disabled.");
                 }
                 catch (SearchUnavailableException ex)
                 {

@@ -221,6 +221,7 @@ namespace PxApi
 
                 // Add schema filter for Filter types to document the custom JSON structure
                 c.SchemaFilter<FilterSchemaFilter>();
+                c.SchemaFilter<SearchTargetSchemaFilter>();
 
                 // Add document filter to enhance DataController POST endpoint documentation with request body examples
                 c.DocumentFilter<DataControllerPostEndpointDocumentFilter>();
@@ -251,6 +252,7 @@ namespace PxApi
 
                 // Attribute-based operationId assignment
                 c.OperationFilter<OperationIdOperationFilter>();
+                c.OperationFilter<SearchScopeOperationFilter>();
             });
 
             // Configure MemoryCache with global cache size limit
@@ -279,10 +281,13 @@ namespace PxApi
             if (AppSettings.Active.Features.SearchController)
             {
                 SearchConfig searchConfig = AppSettings.Active.Search;
+                searchConfig.Validate();
 
-                if (string.IsNullOrWhiteSpace(searchConfig.CloudId) || string.IsNullOrWhiteSpace(searchConfig.IndexPrefix))
+                bool hasCloudId = !string.IsNullOrWhiteSpace(searchConfig.CloudId);
+                bool hasEndpointUrl = !string.IsNullOrWhiteSpace(searchConfig.EndpointUrl);
+                if (hasCloudId == hasEndpointUrl || string.IsNullOrWhiteSpace(searchConfig.IndexPrefix))
                 {
-                    throw new InvalidOperationException("CloudId and IndexPrefix must be configured when the SearchController feature is enabled.");
+                    throw new InvalidOperationException("Exactly one of CloudId or EndpointUrl, and IndexPrefix, must be configured when the SearchController feature is enabled.");
                 }
 
                 if (string.IsNullOrWhiteSpace(searchConfig.ApiKey))
@@ -290,7 +295,21 @@ namespace PxApi
                     throw new InvalidOperationException("The SEARCH_API_KEY environment variable must be set when the SearchController feature is enabled.");
                 }
 
-                ElasticsearchClientSettings esSettings = new(searchConfig.CloudId, new ApiKey(searchConfig.ApiKey));
+                ElasticsearchClientSettings esSettings;
+                if (hasEndpointUrl)
+                {
+                    if (!Uri.TryCreate(searchConfig.EndpointUrl, UriKind.Absolute, out Uri? endpoint)
+                        || endpoint.Scheme is not ("http" or "https"))
+                    {
+                        throw new InvalidOperationException("Search:EndpointUrl must be an absolute HTTP or HTTPS URL.");
+                    }
+
+                    esSettings = new ElasticsearchClientSettings(endpoint).Authentication(new ApiKey(searchConfig.ApiKey));
+                }
+                else
+                {
+                    esSettings = new ElasticsearchClientSettings(searchConfig.CloudId, new ApiKey(searchConfig.ApiKey));
+                }
 
                 if (!string.IsNullOrWhiteSpace(searchConfig.ProxyAddress))
                 {
@@ -300,7 +319,9 @@ namespace PxApi
                 ElasticsearchClient esClient = new(esSettings);
                 serviceCollection.AddSingleton(esClient);
                 serviceCollection.AddSingleton(searchConfig);
-                serviceCollection.AddScoped<ISearchService, ElasticSearchService>();
+                serviceCollection.AddScoped<LexicalElasticSearchService>();
+                serviceCollection.AddScoped<SemanticElasticSearchService>();
+                serviceCollection.AddScoped<ISearchService, SearchService>();
             }
             else
             {

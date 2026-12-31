@@ -153,10 +153,26 @@ Requires feature flag `SearchController = true` in `FeatureManagement`. When dis
 
 Query parameters:
 - `q` (required): Search query string (max 400 characters).
-- `scope` (optional): Search scope — one of `content`, `dimension`, `value`, `geo`, `all`. When omitted, defaults to `content` (searches title, source, note, content variable, used-for description).
+- `scope` (optional): `content`, `dimension`, `value`, `geo`, `all`, or `semantic`. When omitted, defaults to `content`. The first five scopes retain lexical behavior; `semantic` explicitly selects semantic kNN.
 - `lang` (optional, default configured language): Language code (ISO 639-1).
 - `page` (optional, >=1, default `1`): Page number.
 - `pageSize` (optional, 1-100, default `20`): Items per page.
+
+Semantic searches retrieve a configured bounded ranking, validate and deduplicate
+table identities, skip missing tables, then paginate and enrich only the requested
+page. Broken metadata on that page returns `500`. A page starting
+beyond the configured boundary returns `400`. `totalItems` counts the validated
+bounded set, not all relevant documents. Independent requests can return different
+counts or rankings. The semantic embedding omits classification and geographic
+values; use the corresponding lexical scopes for those searches. A semantic
+request returns `503` when semantic search is disabled or the backend is unavailable.
+Semantic search uses the same language index as lexical search; its index must
+contain compatible semantic fields for the requested data.
+OpenAPI describes semantic search only when it is enabled in the current configuration.
+
+The existing lexical query searches text fields, not Elasticsearch `_id`;
+exact or partial table-ID discovery is not guaranteed by the current index
+mapping. `scope=semantic` does not provide an identifier lookup fallback.
 
 Responses:
 - `200 OK` JSON object with search results and paging info
@@ -240,7 +256,7 @@ Key sections:
   - `SearchController` Enables search endpoints and their OpenAPI documentation (default `false`)
 - `Authentication` Controller-specific API key settings — see [Authentication](Authentication.md)
 - `Search` Elasticsearch search backend configuration:
-  - `CloudId` Elastic Cloud deployment identifier
+  - Configure exactly one of `CloudId` (Elastic Cloud deployment identifier) or `EndpointUrl` (absolute HTTP(S) endpoint, including Elastic Cloud Serverless)
   - `IndexPrefix` Index name prefix (language code is appended as suffix, e.g. `my-index-fi`)
   - The API key is sourced from the `SEARCH_API_KEY` environment variable (not from appsettings)
 - `OpenApi` Metadata (contact, license) for Swagger document
