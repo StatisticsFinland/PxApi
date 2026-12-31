@@ -94,6 +94,8 @@ public class OpenApiMetadataTests
                 .GetProperty("description").GetString();
             using (Assert.EnterMultipleScope())
             {
+                Assert.That(operation.GetProperty("responses").GetProperty("500").GetProperty("description").GetString(),
+                    Is.EqualTo("Matched table metadata could not be loaded."));
                 if (semanticEnabled)
                 {
                     Assert.That(description, Does.Contain("content (default), dimension, value, geo, all, or semantic"));

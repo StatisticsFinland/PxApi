@@ -57,7 +57,7 @@ namespace PxApi.Controllers
         /// <returns>Search results with paging information.</returns>
         /// <response code="200">Returns matching search results.</response>
         /// <response code="400">Invalid or missing query parameters.</response>
-        /// <response code="500">A matched table contains broken metadata.</response>
+        /// <response code="500">Matched table metadata could not be loaded.</response>
         /// <response code="503">Search backend is unavailable.</response>
         [HttpGet("search")]
         [OperationId("searchGlobal")]
@@ -172,7 +172,7 @@ namespace PxApi.Controllers
         /// <response code="200">Returns matching search results.</response>
         /// <response code="400">Invalid or missing query parameters.</response>
         /// <response code="404">Database not found.</response>
-        /// <response code="500">A matched table contains broken metadata.</response>
+        /// <response code="500">Matched table metadata could not be loaded.</response>
         /// <response code="503">Search backend is unavailable.</response>
         [HttpGet("databases/{database}/search")]
         [OperationId("searchDatabase")]
