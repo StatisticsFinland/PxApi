@@ -81,7 +81,7 @@ namespace PxApi.Services.Search
             foreach (SearchHit hit in results)
             {
                 DataBaseRef db = cachedDataSource.GetDataBaseReference(hit.Database.Id)
-                    ?? throw new InvalidOperationException("Search hit references an unknown database.");
+                    ?? throw new SearchUnavailableException("Search backend returned a hit with an unknown database.");
                 PxFileRef? file = await cachedDataSource.GetFileReferenceCachedAsync(hit.TableId, db, ct);
                 if (file is not PxFileRef resolvedFile)
                 {

@@ -1062,6 +1062,31 @@ public class QueryLoggingIntegrationTests
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.InternalServerError));
     }
 
+    [TestCase("/meta/search?q=population&scope=semantic", "unknown")]
+    [TestCase("/meta/databases/db/search?q=population&scope=semantic", "unknown")]
+    [TestCase("/meta/search?q=population&scope=semantic", "")]
+    [TestCase("/meta/databases/db/search?q=population&scope=semantic", "")]
+    public async Task SemanticSearch_UnknownDatabaseHitReturnsServiceUnavailable(string route, string database)
+    {
+        backendStatus = 200;
+        backendHits = JsonSerializer.SerializeToElement(new[]
+        {
+            new
+            {
+                _index = "test",
+                _id = "table",
+                _score = 1,
+                _source = new { database }
+            }
+        });
+        UseLoopbackSearchBackend(semantic: true);
+
+        using HttpResponseMessage response = await client.GetAsync(route);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+        Assert.That(await response.Content.ReadAsStringAsync(), Does.Contain("Search is temporarily unavailable."));
+    }
+
     [Test]
     public async Task SemanticSearch_CustomLimitsAndDisabledSimilarityAreSent()
     {

@@ -49,7 +49,7 @@ namespace PxApi.Controllers
         /// Searches across all databases for tables, dimensions, and values.
         /// </summary>
         /// <param name="q">Search query string.</param>
-        /// <param name="scope">Optional search scope: content (default), dimension, value, geo, or all.</param>
+        /// <param name="scope">Optional search scope. Available values depend on the current configuration.</param>
         /// <param name="lang">Optional language code (ISO 639-1). Defaults to the configured default language.</param>
         /// <param name="page">Optional 1-based page number, default value is 1.</param>
         /// <param name="pageSize">Optional number of items per page (1-100), default value is 20.</param>
@@ -163,7 +163,7 @@ namespace PxApi.Controllers
         /// </summary>
         /// <param name="database">Unique identifier of the database.</param>
         /// <param name="q">Search query string.</param>
-        /// <param name="scope">Optional search scope: content (default), dimension, value, geo, or all.</param>
+        /// <param name="scope">Optional search scope. Available values depend on the current configuration.</param>
         /// <param name="lang">Optional language code (ISO 639-1). Defaults to the configured default language.</param>
         /// <param name="page">Optional 1-based page number, default value is 1.</param>
         /// <param name="pageSize">Optional number of items per page (1-100), default value is 20.</param>
